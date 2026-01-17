@@ -1,0 +1,17 @@
+INSTRUÇÃO: Adicionar botão de Gestão de Horários no dashboard de academias
+
+No arquivo: app/empresa/academia/index.tsx
+
+Adicionar um novo item no menu, após o item de "Gerenciar Reservas":
+
+{
+  id: "horarios",
+  titulo: "Gestão de Horários",
+  subtitulo: "Bloquear horários e reservas manuais",
+  icone: "calendar",
+  cor: "#8B5CF6",
+  route: "/empresa/academia/horarios",
+  requiresPremium: false,
+}
+
+Isso permitirá que academias acessem a página de gestão de horários que criamos.
