@@ -7,7 +7,7 @@
     "icon": "./assets/icon.png",
     "scheme": "maistennis",
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": false,
+    "newArchEnabled": true,
     "splash": {
       "backgroundColor": "#6D4AFF"
     },
