@@ -15,8 +15,7 @@
     },
     "ios": {
       "supportsTablet": true,
-      "hermes": false,
-      "buildNumber": "58",
+      "buildNumber": "67",
       "bundleIdentifier": "com.aptusesportes.maistennis",
       "associatedDomains": [
         "applinks:qnnhdtrmzxwpbokintbv.supabase.co"
@@ -43,7 +42,7 @@
         "android.permission.USE_BIOMETRIC",
         "android.permission.USE_FINGERPRINT"
       ],
-      "versionCode": 43,
+      "versionCode": 53,
       "package": "com.aptusesportes.tennisapp",
       "intentFilters": [
         {
