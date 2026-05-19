@@ -2,27 +2,32 @@
   "expo": {
     "name": "+Tennis",
     "slug": "easy-tennis",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "scheme": "easytennis",
+    "scheme": "maistennis",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "splash": {
-      "image": "./assets/icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#ffffff"
+      "backgroundColor": "#6D4AFF"
     },
     "ios": {
       "supportsTablet": true,
+      "buildNumber": "62",
+      "bundleIdentifier": "com.aptusesportes.maistennis",
+      "associatedDomains": [
+        "applinks:qnnhdtrmzxwpbokintbv.supabase.co"
+      ],
       "infoPlist": {
         "NSCameraUsageDescription": "Este app precisa acessar a câmera para escanear QR Codes de reservas de quadras.",
-        "NSPhotoLibraryUsageDescription": "Este app precisa acessar suas fotos para você selecionar uma foto de perfil."
+        "NSPhotoLibraryUsageDescription": "Este app precisa acessar suas fotos para você selecionar uma foto de perfil.",
+        "NSFaceIDUsageDescription": "Permitir que o +Tennis use Face ID para login rápido e seguro.",
+        "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#6D4AFF",
+        "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/icon.png"
       },
       "edgeToEdgeEnabled": true,
@@ -31,9 +36,32 @@
         "android.permission.CAMERA",
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE",
-        "android.permission.RECORD_AUDIO"
+        "android.permission.RECORD_AUDIO",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT"
       ],
-      "package": "com.williamalvarenga.easytennis"
+      "versionCode": 47,
+      "package": "com.aptusesportes.tennisapp",
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "https",
+              "host": "qnnhdtrmzxwpbokintbv.supabase.co",
+              "pathPrefix": "/auth/v1/callback"
+            },
+            {
+              "scheme": "maistennis"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        }
+      ]
     },
     "web": {
       "output": "static",
@@ -46,7 +74,7 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Permitir que $(PRODUCT_NAME) acesse suas fotos para você selecionar uma foto de perfil.",
+          "photosPermission": "Permitir que $(PRODUCT_NAME ) acesse suas fotos para você selecionar uma foto de perfil.",
           "cameraPermission": "Permitir que $(PRODUCT_NAME) acesse sua câmera para tirar fotos de perfil."
         }
       ],
@@ -55,23 +83,30 @@
         {
           "icon": "./assets/icon.png",
           "color": "#6D4AFF",
-          "sounds": ["./assets/sounds/notification.wav"],
           "mode": "production"
         }
-      ]
+      ],
+      "expo-secure-store",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Permitir que o +Tennis use Face ID para login rápido e seguro."
+        }
+      ],
+      "@react-native-community/datetimepicker",
+      "expo-font"
     ],
     "experiments": {
       "typedRoutes": true
     },
     "extra": {
+      "RESEND_API_KEY": "re_U2Hktufe_BsTyfaHTXFpfWddL2ikSgvzd",
       "router": {},
       "eas": {
         "projectId": "53e58bb9-2593-46db-89e7-286a1b5e16f3"
       }
     },
-    "runtimeVersion": {
-      "policy": "appVersion"
-    },
+    "runtimeVersion": "1.0.1",
     "updates": {
       "url": "https://u.expo.dev/53e58bb9-2593-46db-89e7-286a1b5e16f3"
     }
