@@ -9,11 +9,14 @@
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
       "backgroundColor": "#6D4AFF"
     },
     "ios": {
       "supportsTablet": true,
-      "buildNumber": "67",
+      "hermes": false,
+      "buildNumber": "58",
       "bundleIdentifier": "com.aptusesportes.maistennis",
       "associatedDomains": [
         "applinks:qnnhdtrmzxwpbokintbv.supabase.co"
@@ -40,7 +43,7 @@
         "android.permission.USE_BIOMETRIC",
         "android.permission.USE_FINGERPRINT"
       ],
-      "versionCode": 53,
+      "versionCode": 43,
       "package": "com.aptusesportes.tennisapp",
       "intentFilters": [
         {
@@ -106,7 +109,9 @@
         "projectId": "53e58bb9-2593-46db-89e7-286a1b5e16f3"
       }
     },
-    "runtimeVersion": "1.0.1",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
     "updates": {
       "url": "https://u.expo.dev/53e58bb9-2593-46db-89e7-286a1b5e16f3"
     }
