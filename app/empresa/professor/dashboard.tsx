@@ -1,6 +1,5 @@
-// app/empresa/professor/dashboard.tsx - PREMIUM GLASS FINAL
+// app/empresa/professor/dashboard.tsx
 import { Ionicons } from "@expo/vector-icons";
-import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import {
@@ -13,131 +12,201 @@ import {
   View,
 } from "react-native";
 import { supabase } from "../../../lib/supabase";
+import { useAuth } from "../../../context/AuthContext";
+import { ProfessorPlanService } from "../../../services/ProfessorPlanService";
+import AppHeader from "../../../components/AppHeader";
+import UpgradeModalProfessor from "../../../components/UpgradeModalProfessor";
 
 interface Stats {
-  convitesAtivos: number;
-  clinicasAbertas: number;
   alunosAtivos: number;
   avaliacaoMedia: number;
+  saldoDisponivel: number;
+  ganhosMes: number;
+  proximasAulas: number;
+  aulasConcluidasMes: number;
+  visualizacoesPerfil: number;
+  ganhoMedioAula: number;
+  plan_type: string;
 }
 
+interface AssinaturaInfo {
+  plano: string;
+  dataInicio: string | null;
+  dataExpiracao: string | null;
+  convitesUsados: number;
+  convitesLimite: number;
+  clinicasUsadas: number;
+  clinicasLimite: number;
+  alunosLimite: number;
+}
+
+const PLANO_BENEFICIOS = {
+  free: [
+    { icone: "mail-outline", texto: "2 convites de aula por mês", incluso: true },
+    { icone: "people-outline", texto: "Até 3 alunos cadastrados", incluso: true },
+    { icone: "calendar-outline", texto: "Agenda (limitada aos 3 alunos)", incluso: true },
+    { icone: "cash-outline", texto: "Comissão de 10% sobre alunos Premium", incluso: true },
+    { icone: "fitness-outline", texto: "Criação de clínicas", incluso: false },
+    { icone: "star-outline", texto: "Destaque na lista de professores", incluso: false },
+  ],
+  premium: [
+    { icone: "mail", texto: "10 convites de aula por mês", incluso: true },
+    { icone: "people", texto: "Alunos ilimitados", incluso: true },
+    { icone: "calendar", texto: "Agenda e controle completo de aulas", incluso: true },
+    { icone: "cash", texto: "Comissão de 20% sobre alunos Premium", incluso: true },
+    { icone: "fitness", texto: "Até 2 clínicas por mês", incluso: true },
+    { icone: "star", texto: "Destaque na lista de professores", incluso: true },
+  ],
+};
+
 export default function ProfessorDashboardScreen() {
+  const { user } = useAuth();
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [professorName, setProfessorName] = useState("Professor");
-  const [userId, setUserId] = useState<string | null>(null);
+  const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const [stats, setStats] = useState<Stats>({
-    convitesAtivos: 0,
-    clinicasAbertas: 0,
     alunosAtivos: 0,
     avaliacaoMedia: 0,
+    saldoDisponivel: 0,
+    ganhosMes: 0,
+    proximasAulas: 0,
+    aulasConcluidasMes: 0,
+    visualizacoesPerfil: 0,
+    ganhoMedioAula: 0,
+    plan_type: "free",
   });
-  const [notificacoesNaoLidas, setNotificacoesNaoLidas] = useState(0);
+  const [assinatura, setAssinatura] = useState<AssinaturaInfo>({
+    plano: "free",
+    dataInicio: null,
+    dataExpiracao: null,
+    convitesUsados: 0,
+    convitesLimite: 2,
+    clinicasUsadas: 0,
+    clinicasLimite: 0,
+    alunosLimite: 3,
+  });
 
   useEffect(() => {
-    carregarStats();
-    carregarNotificacoes();
-    
-    // Atualizar notificações a cada 30 segundos
-    const interval = setInterval(carregarNotificacoes, 30000);
-    return () => clearInterval(interval);
-  }, []);
+    if (user) {
+      carregarDados();
+    } else {
+      setLoading(false);
+    }
+  }, [user]);
 
-  async function carregarStats() {
+  async function carregarDados() {
     try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (!user) {
-        router.replace("/empresa/login");
-        return;
-      }
+      const userId = user!.id;
 
-      setUserId(user.id);
-
-      // Carregar nome do professor
       const { data: profile } = await supabase
         .from("profiles")
-        .select("name")
-        .eq("id", user.id)
+        .select("name, plan_type, plano_expira_em, created_at")
+        .eq("id", userId)
         .single();
 
       if (profile) {
         setProfessorName(profile.name || "Professor");
       }
 
-      // Carregar estatísticas reais
-      await loadStats(user.id);
-    } catch (error) {
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function loadStats(professorId: string) {
-    try {
-      // Contar convites ativos (pendentes)
-      const { count: convitesCount } = await supabase
-        .from("convites")
+      const { count: alunosCount } = await supabase
+        .from("professor_alunos")
         .select("*", { count: "exact", head: true })
-        .eq("professor_id", professorId)
-        .eq("status", "pendente");
+        .eq("professor_id", userId);
 
-      // Contar clínicas abertas (futuras e com vagas)
-      const { count: clinicasCount } = await supabase
-        .from("clinicas")
-        .select("*", { count: "exact", head: true })
-        .eq("professor_id", professorId)
-        .gte("data_hora", new Date().toISOString())
-        .gt("vagas_disponiveis", 0);
-
-      // Contar alunos únicos que já tiveram aula
-      const { data: alunosData } = await supabase
+      const { count: proximasAulasCount } = await supabase
         .from("aulas")
-        .select("aluno_id")
-        .eq("professor_id", professorId)
-        .eq("status", "concluida");
+        .select("*", { count: "exact", head: true })
+        .eq("professor_id", userId)
+        .eq("status", "agendada")
+        .gte("data_hora", new Date().toISOString());
 
-      const alunosUnicos = new Set(alunosData?.map((a) => a.aluno_id) || []);
+      const inicioMes = new Date();
+      inicioMes.setDate(1);
+      inicioMes.setHours(0, 0, 0, 0);
 
-      // Calcular avaliação média
+      const { count: aulasConcluidasMes } = await supabase
+        .from("aulas")
+        .select("*", { count: "exact", head: true })
+        .eq("professor_id", userId)
+        .eq("concluida", true)
+        .gte("data_hora", inicioMes.toISOString());
+
       const { data: avaliacoesData } = await supabase
         .from("avaliacoes")
         .select("nota")
-        .eq("avaliado_id", professorId)
+        .eq("avaliado_id", userId)
         .eq("tipo_avaliado", "professor");
 
       const avaliacaoMedia =
         avaliacoesData && avaliacoesData.length > 0
-          ? avaliacoesData.reduce((acc, curr) => acc + curr.nota, 0) /
-            avaliacoesData.length
+          ? avaliacoesData.reduce((acc, curr) => acc + curr.nota, 0) / avaliacoesData.length
           : 0;
 
+      const saldo = await ProfessorPlanService.getAvailableBalance(userId);
+      const comissoesMes = await ProfessorPlanService.getCurrentMonthCommissions(userId);
+      const ganhosMes = Array.isArray(comissoesMes)
+        ? comissoesMes.reduce((acc: number, curr: any) => acc + (curr.valor_comissao || 0), 0)
+        : 0;
+
+      const aulasConcluidasNum = aulasConcluidasMes || 0;
+      const ganhoMedioAula = aulasConcluidasNum > 0 ? ganhosMes / aulasConcluidasNum : 0;
+
+      // ✅ CORRIGIDO: Contar visualizações de perfil
+      let visualizacoesPerfil = 0;
+      try {
+        const { count: viewsCount } = await supabase
+          .from("perfil_visualizacoes")
+          .select("id", { count: "exact" })
+          .eq("perfil_id", userId);
+        visualizacoesPerfil = viewsCount || 0;
+      } catch {
+        visualizacoesPerfil = 0;
+      }
+
+      const planType = profile?.plan_type || "free";
+      const isPremiumCheck = planType === "premium";
+
       setStats({
-        convitesAtivos: convitesCount || 0,
-        clinicasAbertas: clinicasCount || 0,
-        alunosAtivos: alunosUnicos.size,
+        alunosAtivos: alunosCount || 0,
         avaliacaoMedia: Number(avaliacaoMedia.toFixed(1)),
+        saldoDisponivel: saldo,
+        ganhosMes,
+        proximasAulas: proximasAulasCount || 0,
+        aulasConcluidasMes: aulasConcluidasNum,
+        visualizacoesPerfil,
+        ganhoMedioAula,
+        plan_type: planType,
       });
-    } catch (err) {
-    }
-  }
 
-  async function carregarNotificacoes() {
-    try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
+      // ✅ CORREÇÃO 1: Contar convites criados este mês
+      const { count: convitesUsadosCount } = await supabase
+        .from("convites_aula")
+        .select("id", { count: "exact" })
+        .eq("professor_id", userId)
+        .gte("created_at", inicioMes.toISOString());
 
-      const { count, error } = await supabase
-        .from("notificacoes")
+      // ✅ CORREÇÃO 2: Contar clínicas criadas este mês
+      const { count: clinicasUsadasCount } = await supabase
+        .from("clinicas")
         .select("*", { count: "exact", head: true })
-        .eq("user_id", user.id)
-        .eq("lida", false);
+        .eq("professor_id", userId)
+        .gte("created_at", inicioMes.toISOString());
 
-      if (error) throw error;
-
-      setNotificacoesNaoLidas(count || 0);
+      setAssinatura({
+        plano: planType,
+        dataInicio: profile?.created_at || null,
+        dataExpiracao: profile?.plano_expira_em || null,
+        convitesUsados: convitesUsadosCount || 0,  // ✅ CORRIGIDO
+        convitesLimite: isPremiumCheck ? 10 : 2,
+        clinicasUsadas: clinicasUsadasCount || 0,  // ✅ CORRIGIDO
+        clinicasLimite: isPremiumCheck ? 2 : 0,
+        alunosLimite: isPremiumCheck ? 999 : 3,
+      });
     } catch (error) {
+      console.error("Erro ao carregar dados:", error);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -155,354 +224,416 @@ export default function ProfessorDashboardScreen() {
     ]);
   }
 
+  function formatarMoeda(valor: number) {
+    return `R$ ${valor.toFixed(2).replace(".", ",")}`;
+  }
+
   const menuItems = [
-    {
-      id: "convites",
-      titulo: "Meus Convites",
-      subtitulo: "Gerencie convites enviados",
-      icone: "mail-outline",
-      gradient: ["#667eea", "#764ba2"],
-      rota: "/empresa/professor/convites",
-    },
-    {
-      id: "clinicas",
-      titulo: "Minhas Clínicas",
-      subtitulo: "Gerencie clínicas e inscrições",
-      icone: "people-outline",
-      gradient: ["#667eea", "#764ba2"],
-      rota: "/empresa/professor/clinicas",
-    },
-    {
-      id: "qr",
-      titulo: "Ler QR Code",
-      subtitulo: "Escaneie QR do aluno para dar XP",
-      icone: "qr-code-outline",
-      gradient: ["#6D4AFF", "#5A3DD9"],
-      rota: "/empresa/ler-qr",
-    },
-    {
-      id: "comprar-pacotes",
-      titulo: "💳 Comprar Pacotes",
-      subtitulo: "Pacotes extras de alertas",
-      icone: "card-outline",
-      gradient: ["#10B981", "#059669"],
-      rota: "/empresa/professor/comprar-pacotes",
-    },
-    {
-      id: "perfil",
-      titulo: "Editar Perfil",
-      subtitulo: "Atualize suas informações",
-      icone: "create-outline",
-      gradient: ["#667eea", "#764ba2"],
-      rota: "/empresa/professor/perfil",
-    },
+    { id: "alunos", titulo: "Meus Alunos", icone: "people", rota: "/empresa/professor/alunos" },
+    { id: "agenda", titulo: "Agenda", icone: "calendar", rota: "/empresa/professor/agenda" },
+    { id: "planos", titulo: "Planos", icone: "layers", rota: "/empresa/professor/planos" },
+    { id: "ganhos", titulo: "Ganhos", icone: "cash", rota: "/empresa/professor/ganhos" },
+    { id: "convites", titulo: "Meus Convites", icone: "mail", rota: "/empresa/professor/convites" },
+    { id: "clinicas", titulo: "Minhas Clínicas", icone: "fitness", rota: "/empresa/professor/clinicas" },
+    { id: "comprar-pacotes", titulo: "Comprar Pacotes", icone: "wallet", rota: "/empresa/professor/comprar-pacotes" },
+    { id: "perfil", titulo: "Perfil", icone: "person", rota: "/empresa/professor/perfil" },
   ];
 
   if (loading) {
     return (
       <View style={styles.container}>
+        <AppHeader title="Dashboard" subtitle="Gestão" showNotifications={true} />
         <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color="#667eea" />
+          <ActivityIndicator size="large" color="#6D4AFF" />
         </View>
       </View>
     );
   }
 
+  const isPremium = stats.plan_type === "premium";
+  const beneficios = isPremium ? PLANO_BENEFICIOS.premium : PLANO_BENEFICIOS.free;
+
   return (
     <View style={styles.container}>
-      {/* Header com gradiente e curva */}
-      <LinearGradient 
-        colors={["#2a0a65ff", "#6338beff"]} 
-        style={styles.headerGradient}
-      >
-        <View style={styles.headerTop}>
-          <View style={{ flex: 1 }} />
-          <View style={styles.headerActions}>
-            <TouchableOpacity 
-              style={styles.iconButton}
-              onPress={() => router.push("/notificacoes" as any)}
-            >
-              <Ionicons name="notifications-outline" size={22} color="#FFF" />
-              {notificacoesNaoLidas > 0 && (
-                <View style={styles.notificationBadge}>
-                  <Text style={styles.notificationText}>
-                    {notificacoesNaoLidas > 99 ? "99+" : notificacoesNaoLidas}
-                  </Text>
-                </View>
-              )}
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.iconButton} onPress={handleLogout}>
-              <Ionicons name="log-out-outline" size={22} color="#FFF" />
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        <View style={styles.headerContent}>
-          <Text style={styles.greeting}>Olá,</Text>
-          <Text style={styles.professorName}>{professorName}</Text>
-        </View>
-      </LinearGradient>
+      <AppHeader title="Dashboard" subtitle="Gestão" showNotifications={true} />
 
       <ScrollView style={styles.scrollView} showsVerticalScrollIndicator={false}>
-        {/* Stats Cards - Sobrepostos ao header */}
-        <View style={styles.statsContainer}>
-          <View style={styles.statsRow}>
-            {/* Card 1 - Convites */}
-            <View style={styles.statCard}>
-              <LinearGradient
-                colors={["#667eea", "#764ba2"]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.statBorder}
-              >
-                <View style={styles.statContent}>
-                  <Ionicons name="mail-outline" size={24} color="#667eea" />
-                  <Text style={styles.statValue}>{stats.convitesAtivos}</Text>
-                  <Text style={styles.statLabel}>Convites</Text>
-                </View>
-              </LinearGradient>
-            </View>
 
-            {/* Card 2 - Clínicas */}
-            <View style={styles.statCard}>
-              <LinearGradient
-                colors={["#667eea", "#764ba2"]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.statBorder}
-              >
-                <View style={styles.statContent}>
-                  <Ionicons name="people-outline" size={24} color="#667eea" />
-                  <Text style={styles.statValue}>{stats.clinicasAbertas}</Text>
-                  <Text style={styles.statLabel}>Clínicas</Text>
-                </View>
-              </LinearGradient>
+        {/* Card do Professor */}
+        <View style={styles.sectionPad}>
+          <View style={styles.professorCard}>
+            <View style={styles.greetingRow}>
+              <Text style={styles.professorGreeting}>Olá, {professorName}</Text>
+              <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout}>
+                <Ionicons name="log-out" size={26} color="#FFF" />
+              </TouchableOpacity>
             </View>
-          </View>
-
-          <View style={styles.statsRow}>
-            {/* Card 3 - Alunos */}
-            <View style={styles.statCard}>
-              <LinearGradient
-                colors={["#667eea", "#764ba2"]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.statBorder}
-              >
-                <View style={styles.statContent}>
-                  <Ionicons name="person-outline" size={24} color="#667eea" />
-                  <Text style={styles.statValue}>{stats.alunosAtivos}</Text>
-                  <Text style={styles.statLabel}>Alunos</Text>
-                </View>
-              </LinearGradient>
-            </View>
-
-            {/* Card 4 - Avaliação */}
-            <View style={styles.statCard}>
-              <LinearGradient
-                colors={["#667eea", "#764ba2"]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.statBorder}
-              >
-                <View style={styles.statContent}>
-                  <Ionicons name="star-outline" size={24} color="#667eea" />
-                  <Text style={styles.statValue}>{stats.avaliacaoMedia.toFixed(1)}</Text>
-                  <Text style={styles.statLabel}>Avaliação</Text>
-                </View>
-              </LinearGradient>
-            </View>
+            <Text style={styles.professorCategory}>Professor de Tênis</Text>
           </View>
         </View>
 
-        {/* Menu Items */}
-        <View style={styles.menuContainer}>
-          <Text style={styles.sectionTitle}>Gerenciar Aulas</Text>
-
-          {menuItems.map((item, index) => (
+        {/* Card de Saldo */}
+        <View style={styles.sectionPad}>
+          <View style={styles.saldoCard}>
+            <View style={styles.saldoHeader}>
+              <View>
+                <Text style={styles.saldoLabel}>Saldo Disponível</Text>
+                <Text style={styles.saldoValor}>{formatarMoeda(stats.saldoDisponivel)}</Text>
+              </View>
+              <Ionicons name="wallet" size={36} color="rgb(255, 255, 255)" />
+            </View>
             <TouchableOpacity
-              key={item.id}
-              style={[styles.menuCard, { marginTop: index === 0 ? 0 : 13 }]}
-              onPress={() => router.push(item.rota as any)}
-              activeOpacity={0.7}
+              style={styles.sacarBtn}
+              onPress={() => router.push("/empresa/professor/ganhos" as any)}
             >
-              <LinearGradient
-                colors={[item.gradient[0], item.gradient[1], "transparent"]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.menuGradient}
-              >
-                <View style={styles.menuContent}>
-                  <View style={styles.menuIconContainer}>
-                    <Ionicons name={item.icone as any} size={28} color="#667eea" />
-                  </View>
-                  <View style={styles.menuTextContainer}>
-                    <Text style={styles.menuTitle}>{item.titulo}</Text>
-                    <Text style={styles.menuSubtitle}>{item.subtitulo}</Text>
-                  </View>
-                  <Ionicons name="chevron-forward" size={22} color="#9CA3AF" />
-                </View>
-              </LinearGradient>
+              <Ionicons name="arrow-down" size={18} color="#FFF" />
+              <Text style={styles.sacarBtnText}>Solicitar Saque</Text>
             </TouchableOpacity>
-          ))}
+          </View>
+        </View>
+
+        {/* Card de Assinatura */}
+        <View style={styles.sectionPad}>
+          <View style={[styles.assinaturaCard, isPremium ? styles.assinaturaPremium : styles.assinaturaFree]}>
+            <View style={styles.assinaturaHeader}>
+              <View>
+                <Text style={styles.assinaturaTitulo}>{isPremium ? "Premium" : "Free"}</Text>
+                <Text style={styles.assinaturaSubtitulo}>
+                  {isPremium ? "Desbloqueie todo o potencial" : "Comece sua jornada"}
+                </Text>
+              </View>
+            </View>
+
+            {/* Data de Expiração (se Premium) */}
+            {isPremium && assinatura.dataExpiracao && (
+              <View style={styles.assinaturaData}>
+                <Text style={styles.assinaturaDataLabel}>Expira em:</Text>
+                <Text style={styles.assinaturaDataValor}>
+                  {new Date(assinatura.dataExpiracao).toLocaleDateString("pt-BR")}
+                </Text>
+              </View>
+            )}
+
+            {/* Limites */}
+            <View style={styles.assinaturaLimites}>
+              <View style={styles.limiteItem}>
+                <View style={styles.limiteIconRow}>
+                  <Ionicons
+                    name="mail"
+                    size={18}
+                    color={isPremium ? "#6D4AFF" : "#9CA3AF"}
+                  />
+                  <Text style={styles.limiteLabel}>Convites</Text>
+                </View>
+                <Text style={styles.limiteValor}>
+                  {assinatura.convitesUsados}/{assinatura.convitesLimite}
+                </Text>
+              </View>
+
+              <View style={styles.limiteBar}>
+                <View
+                  style={[
+                    styles.limiteBarFill,
+                    {
+                      width: `${(assinatura.convitesUsados / assinatura.convitesLimite) * 100}%`,
+                      backgroundColor: isPremium ? "#6D4AFF" : "#E5E7EB",
+                    },
+                  ]}
+                />
+              </View>
+
+              {assinatura.convitesUsados >= assinatura.convitesLimite && (
+                <Text style={styles.limiteEsgotadoMsg}>Limite atingido</Text>
+              )}
+            </View>
+
+            {/* Benefícios */}
+            <View style={styles.beneficiosList}>
+              {beneficios.map((beneficio, index) => (
+                <View key={index} style={styles.beneficioItem}>
+                  <View
+                    style={[
+                      styles.beneficioIcone,
+                      beneficio.incluso ? styles.beneficioIconeAtivo : styles.beneficioIconeInativo,
+                    ]}
+                  >
+                    <Ionicons
+                      name={beneficio.icone as any}
+                      size={16}
+                      color={beneficio.incluso ? "#10B981" : "#D1D5DB"}
+                    />
+                  </View>
+                  <Text
+                    style={[
+                      styles.beneficioTexto,
+                      !beneficio.incluso && styles.beneficioTextoInativo,
+                    ]}
+                  >
+                    {beneficio.texto}
+                  </Text>
+                </View>
+              ))}
+            </View>
+
+            {!isPremium && (
+              <TouchableOpacity
+                style={styles.btnUpgrade}
+                onPress={() => setShowUpgradeModal(true)}
+              >
+                <Ionicons name="rocket" size={20} color="#FFF" />
+                <Text style={styles.btnUpgradeText}>Fazer Upgrade para Premium</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+
+        {/* 3 Cards Rápidos */}
+        <View style={styles.quickStatsContainer}>
+          <View style={styles.quickStatCard}>
+            <Ionicons name="people" size={28} color="#6D4AFF" />
+            <Text style={styles.quickStatValue}>{stats.alunosAtivos}</Text>
+            <Text style={styles.quickStatLabel}>Alunos</Text>
+          </View>
+
+          <View style={[styles.quickStatCard, styles.quickStatCardCenter]}>
+            <Ionicons name="eye" size={28} color="#FFF" />
+            <Text style={[styles.quickStatValue, { color: "#FFF" }]}>{stats.visualizacoesPerfil}</Text>
+            <Text style={[styles.quickStatLabel, { color: "rgba(255,255,255,0.8)" }]}>Visualizações</Text>
+          </View>
+
+          <View style={styles.quickStatCard}>
+            <Ionicons name="calendar" size={28} color="#6D4AFF" />
+            <Text style={styles.quickStatValue}>{stats.proximasAulas}</Text>
+            <Text style={styles.quickStatLabel}>Próximas</Text>
+          </View>
+        </View>
+
+        {/* Gerenciamento */}
+        <View style={styles.menuSection}>
+          <Text style={styles.menuTitle}>Gerenciamento</Text>
+          <View style={styles.menuGrid}>
+            {menuItems.map((item) => (
+              <TouchableOpacity
+                key={item.id}
+                style={styles.menuCard}
+                onPress={() => router.push(item.rota as any)}
+                activeOpacity={0.7}
+              >
+                <Ionicons name={item.icone as any} size={32} color="#6D4AFF" />
+                <Text style={styles.menuCardTitle}>{item.titulo}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
         </View>
       </ScrollView>
+
+      <UpgradeModalProfessor
+        visible={showUpgradeModal}
+        onClose={() => setShowUpgradeModal(false)}
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#F9FAFB",
+  container: { flex: 1, backgroundColor: "#F9FAFB" },
+  scrollView: { flex: 1 },
+  loadingContainer: { flex: 1, justifyContent: "center", alignItems: "center" },
+  sectionPad: { paddingHorizontal: 16, paddingVertical: 12 },
+
+  professorCard: {
+    backgroundColor: "#6D4AFF",
+    borderRadius: 20,
+    padding: 20,
+    minHeight: 100,
+    marginBottom: -2,
   },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: "center",
+  greetingRow: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: -6 },
+  professorGreeting: { fontSize: 16, fontWeight: "700", color: "#FFF", flex: 1 },
+  professorCategory: { fontSize: 14, color: "#ffffffde", marginTop: 4 },
+  logoutBtn: { marginLeft: "auto", width: 44, height: 44, borderRadius: 10, justifyContent: "center", alignItems: "center" },
+
+  saldoCard: {
+    backgroundColor: "#6D4AFF",
+    borderRadius: 16,
+    padding: 20,
+    marginBottom: 8,
+  },
+  saldoHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 16 },
+  saldoLabel: { fontSize: 12, color: "rgba(255,255,255,0.7)", fontWeight: "500" },
+  saldoValor: { fontSize: 28, fontWeight: "700", color: "#FFF", marginTop: 4 },
+  sacarBtn: {
+    flexDirection: "row",
     alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(255,255,255,0.2)",
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
   },
-  headerGradient: {
-    paddingTop: 60,
-    paddingBottom: 50,
-    paddingHorizontal: 20,
-    borderBottomLeftRadius: 30,
-    borderBottomRightRadius: 30,
+  sacarBtnText: { fontSize: 14, fontWeight: "600", color: "#FFF", marginLeft: 8 },
+
+  // ASSINATURA CARD
+  assinaturaCard: {
+    borderRadius: 16,
+    paddingVertical: 24,
+    paddingHorizontal: 14,
+    gap: 12,
+    borderWidth: 2,
   },
-  headerTop: {
+  assinaturaPremium: {
+    backgroundColor: "#FFF",
+    borderColor: "#6D4AFF",
+  },
+  assinaturaFree: {
+    backgroundColor: "#FFF",
+    borderColor: "#E5E7EB",
+  },
+  assinaturaHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+  },
+  assinaturaTitulo: {
+    fontSize: 18,
+    fontWeight: "700",
+    color: "#6D4AFF",
+  },
+  assinaturaSubtitulo: {
+    fontSize: 13,
+    color: "#6B7280",
+    marginTop: 2,
+  },
+  assinaturaData: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 20,
-  },
-  headerActions: {
-    flexDirection: "row",
-    gap: 12,
-  },
-  iconButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: "rgba(255, 255, 255, 0.2)",
-    justifyContent: "center",
-    alignItems: "center",
-    position: "relative",
-  },
-  notificationBadge: {
-    position: "absolute",
-    top: -2,
-    right: -2,
-    backgroundColor: "#EF4444",
-    borderRadius: 10,
-    minWidth: 20,
-    height: 20,
-    justifyContent: "center",
-    alignItems: "center",
-    paddingHorizontal: 5,
-  },
-  notificationText: {
-    color: "#FFF",
-    fontSize: 11,
-    fontWeight: "700",
-  },
-  headerContent: {
-    marginTop: 10,
-  },
-  greeting: {
-    fontSize: 16,
-    color: "rgba(255, 255, 255, 0.8)",
-    marginBottom: 4,
-  },
-  professorName: {
-    fontSize: 28,
-    fontWeight: "700",
-    color: "#FFF",
-  },
-  scrollView: {
-    flex: 1,
-  },
-  statsContainer: {
-    paddingHorizontal: 20,
-    marginTop: 10, // Sobrepõe ao header
-    marginBottom: 20,
-  },
-  statsRow: {
-    flexDirection: "row",
-    gap: 12,
-    marginBottom: 12,
-  },
-  statCard: {
-    flex: 1,
-  },
-  statBorder: {
-    borderRadius: 16,
-    padding: 2,
-  },
-  statContent: {
-    backgroundColor: "#FFF",
-    borderRadius: 14,
-    padding: 16,
-    alignItems: "center",
-  },
-  statValue: {
-    fontSize: 24,
-    fontWeight: "700",
-    color: "#1F2937",
-    marginTop: 8,
-  },
-  statLabel: {
-    fontSize: 12,
-    color: "#9CA3AF",
-    marginTop: 4,
-  },
-  menuContainer: {
-    paddingHorizontal: 20,
-    paddingBottom: 30,
-  },
-  sectionTitle: {
-    fontSize: 18,
-    fontWeight: "700",
-    color: "#1F2937",
-    marginBottom: 16,
-  },
-  menuCard: {
-    borderRadius: 16,
-    overflow: "hidden",
-    elevation: 2,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-  },
-  menuGradient: {
-    padding: 2,
-  },
-  menuContent: {
-    backgroundColor: "#FFF",
-    borderRadius: 14,
-    padding: 16,
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  menuIconContainer: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
     backgroundColor: "#F3F4F6",
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  assinaturaDataLabel: {
+    fontSize: 13,
+    color: "#6B7280",
+  },
+  assinaturaDataValor: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#1F2937",
+  },
+  assinaturaLimites: {
+    gap: 12,
+  },
+  limiteItem: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  limiteIconRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  limiteLabel: {
+    fontSize: 13,
+    color: "#374151",
+  },
+  limiteValor: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#1F2937",
+  },
+  limiteBar: {
+    height: 6,
+    backgroundColor: "#E5E7EB",
+    borderRadius: 3,
+    overflow: "hidden",
+  },
+  limiteBarFill: {
+    height: "100%",
+    borderRadius: 3,
+  },
+  limiteEsgotadoMsg: {
+    fontSize: 11,
+    color: "#EF4444",
+  },
+
+  // BENEFÍCIOS
+  beneficiosList: {
+    gap: 12,
+  },
+  beneficioItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  beneficioIcone: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     justifyContent: "center",
     alignItems: "center",
-    marginRight: 16,
   },
-  menuTextContainer: {
+  beneficioIconeAtivo: {
+    backgroundColor: "#D1FAE5",
+  },
+  beneficioIconeInativo: {
+    backgroundColor: "#F3F4F6",
+  },
+  beneficioTexto: {
+    fontSize: 13,
+    color: "#374151",
     flex: 1,
   },
-  menuTitle: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: "#1F2937",
-    marginBottom: 4,
-  },
-  menuSubtitle: {
-    fontSize: 13,
+  beneficioTextoInativo: {
     color: "#9CA3AF",
+  },
+
+  quickStatsContainer: { flexDirection: "row", paddingHorizontal: 16, paddingVertical: 8, gap: 10 },
+  quickStatCard: {
+    flex: 1,
+    backgroundColor: "#FFF",
+    borderRadius: 12,
+    padding: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+  },
+  quickStatCardCenter: { backgroundColor: "#6D4AFF", borderColor: "#6D4AFF" },
+  quickStatValue: { fontSize: 18, fontWeight: "700", color: "#1F2937", marginTop: 8 },
+  quickStatLabel: { fontSize: 12, color: "#6B7280", marginTop: 4, textAlign: "center" },
+
+  menuSection: { paddingHorizontal: 16, paddingVertical: 12, paddingBottom: 32 },
+  menuTitle: { fontSize: 16, fontWeight: "700", color: "#1F2937", marginBottom: 12 },
+  menuGrid: { flexDirection: "row", flexWrap: "wrap", gap: 12 },
+  menuCard: {
+    width: "48%",
+    backgroundColor: "#FFF",
+    borderRadius: 12,
+    paddingVertical: 24,
+    paddingHorizontal: 8,
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+    alignItems: "center",
+    gap: 10,
+  },
+  menuCardTitle: { fontSize: 12, fontWeight: "600", color: "#1F2937", textAlign: "center" },
+
+  btnUpgrade: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: "#6D4AFF",
+    paddingVertical: 14,
+    borderRadius: 12,
+    marginTop: 12,
+  },
+  btnUpgradeText: {
+    color: "#FFF",
+    fontSize: 14,
+    fontWeight: "700",
   },
 });

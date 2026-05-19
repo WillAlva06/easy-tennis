@@ -18,15 +18,20 @@ import BottomTabBar from '@/components/BottomTabBar';
 interface Convite {
   id: string;
   professor_id: string;
-  data: string;
-  local: string;
-  categorias: string[];
-  tipo_aula: string;
-  duracao: number;
-  preco: number;
-  descricao: string | null;
+  data_aula?: string;
+  horario?: string;
+  local?: string;
+  localizacao?: string; // Para clínicas
+  titulo?: string; // Para clínicas
+  data_hora?: string; // Para clínicas (timestamp)
+  categorias?: string[];
+  tipo_aula?: string;
+  duracao?: number;
+  duracao_minutos?: number; // Para clínicas
+  preco?: number | string;
+  descricao?: string | null;
   vagas_disponiveis: number;
-  vagas_ocupadas: number;
+  vagas_total: number;
   status: string;
   professor?: {
     name: string;
@@ -45,6 +50,8 @@ export default function ConviteDetalhesScreen() {
   const [loading, setLoading] = useState(true);
   const [convite, setConvite] = useState<Convite | null>(null);
   const [respondendo, setRespondendo] = useState(false);
+  const [isClinica, setIsClinica] = useState(false);
+  const [inscritos, setInscritos] = useState(0);
 
   useEffect(() => {
     loadConvite();
@@ -62,14 +69,33 @@ export default function ConviteDetalhesScreen() {
         return;
       }
 
-      // Buscar convite
-      const { data: conviteData, error: conviteError } = await supabase
+      // Tentar buscar como aula primeiro
+      let conviteData = null;
+      let isClinica = false;
+      
+      const { data: aulaData } = await supabase
         .from("convites_aula")
         .select("*")
         .eq("id", id)
-        .single();
+        .maybeSingle();
 
-      if (conviteError) throw conviteError;
+      if (aulaData) {
+        conviteData = aulaData;
+      } else {
+        // Se não encontrou aula, tentar como clínica
+        const { data: clinicaData } = await supabase
+          .from("clinicas")
+          .select("*")
+          .eq("id", id)
+          .maybeSingle();
+        
+        if (clinicaData) {
+          conviteData = clinicaData;
+          isClinica = true;
+        } else {
+          throw new Error("Convite não encontrado");
+        }
+      }
 
       // Buscar dados do professor
       const { data: professorData } = await supabase
@@ -79,18 +105,48 @@ export default function ConviteDetalhesScreen() {
         .single();
 
       // Buscar minha inscrição (se existir)
-      const { data: respostaData } = await supabase
-        .from("convite_aula_aceites")
-        .select("status")
-        .eq("convite_id", id)
-        .eq("aluno_id", user.id)
-        .maybeSingle();
+      let respostaData = null;
+      if (isClinica) {
+        const { data } = await supabase
+          .from("clinica_inscricoes")
+          .select("status")
+          .eq("clinica_id", id)
+          .eq("aluno_id", user.id)
+          .maybeSingle();
+        respostaData = data;
+      } else {
+        const { data } = await supabase
+          .from("convite_aula_aceites")
+          .select("status")
+          .eq("convite_id", id)
+          .eq("aluno_id", user.id)
+          .maybeSingle();
+        respostaData = data;
+      }
 
       setConvite({
         ...conviteData,
         professor: professorData || undefined,
         minha_resposta: respostaData || undefined,
       });
+      setIsClinica(isClinica);
+
+      // Contar inscritos (apenas aprovados)
+      if (isClinica) {
+        const { count } = await supabase
+          .from("clinica_inscricoes")
+          .select("id", { count: "exact", head: true })
+          .eq("clinica_id", id)
+          .eq("status", "aprovado");
+        setInscritos(count || 0);
+      } else {
+        const { count } = await supabase
+          .from("convite_aula_aceites")
+          .select("id", { count: "exact", head: true })
+          .eq("convite_id", id)
+          .eq("status", "aprovado");
+        setInscritos(count || 0);
+      }
     } catch (error: any) {
       Alert.alert("Erro", error.message || "Não foi possível carregar o convite");
       router.back();
@@ -124,43 +180,71 @@ export default function ConviteDetalhesScreen() {
       }
 
       // Verificar vagas disponíveis
-      if (status === "aceito" && convite.vagas_ocupadas >= convite.vagas_disponiveis) {
+      if (status === "aceito" && convite.vagas_disponiveis <= 0) {
         Alert.alert("Aviso", "Não há mais vagas disponíveis para esta aula");
         return;
       }
 
       // Criar inscrição
-      const { error } = await supabase.from("convite_aula_aceites").insert({
-        convite_id: convite.id,
-        aluno_id: user.id,
-        status: status === "aceito" ? "pendente" : "recusado",
-        pagamento_status: "pendente",
-      });
+      if (isClinica) {
+        const { error } = await supabase.from("clinica_inscricoes").insert({
+          clinica_id: convite.id,
+          aluno_id: user.id,
+          status: status === "aceito" ? "pendente" : "recusado",
+          pagamento_status: "pendente",
+        });
+        if (error) throw error;
 
-      if (error) throw error;
-
-      // Criar notificação para o professor
-      await supabase.from("notificacoes").insert({
-        user_id: convite.professor_id,
-        tipo: status === "aceito" ? "aula_confirmada" : "aula_recusada",
-        titulo:
-          status === "aceito"
-            ? "Convite aceito! 🎉"
-            : "Convite recusado",
-        mensagem:
-          status === "aceito"
-            ? `Um aluno aceitou seu convite para aula em ${convite.local}`
-            : `Um aluno recusou seu convite para aula em ${convite.local}`,
-        data: {
+        // Criar notificação para o professor
+        await supabase.from("notificacoes").insert({
+          user_id: convite.professor_id,
+          tipo: status === "aceito" ? "clinica_confirmada" : "clinica_recusada",
+          titulo:
+            status === "aceito"
+              ? "Inscrição em clínica confirmada! 🎉"
+              : "Inscrição em clínica recusada",
+          mensagem:
+            status === "aceito"
+              ? `Um aluno se inscreveu na sua clínica "${convite.titulo || 'Clínica'}" em ${convite.localizacao || 'local desconhecido'}`
+              : `Um aluno recusou a inscrição na sua clínica "${convite.titulo || 'Clínica'}"`,
+          data: {
+            clinica_id: convite.id,
+            aluno_id: user.id,
+          },
+        });
+      } else {
+        const { error } = await supabase.from("convite_aula_aceites").insert({
           convite_id: convite.id,
           aluno_id: user.id,
-        },
-      });
+          status: status === "aceito" ? "pendente" : "recusado",
+          pagamento_status: "pendente",
+        });
+
+        if (error) throw error;
+
+        // Criar notificação para o professor
+        await supabase.from("notificacoes").insert({
+          user_id: convite.professor_id,
+          tipo: status === "aceito" ? "aula_confirmada" : "aula_recusada",
+          titulo:
+            status === "aceito"
+              ? "Convite aceito! 🎉"
+              : "Convite recusado",
+          mensagem:
+            status === "aceito"
+              ? `Um aluno aceitou seu convite para aula em ${convite.local}`
+              : `Um aluno recusou seu convite para aula em ${convite.local}`,
+          data: {
+            convite_id: convite.id,
+            aluno_id: user.id,
+          },
+        });
+      }
 
       Alert.alert(
-        "Sucesso! \ud83c\udfbe",
+        "Sucesso! 🎾",
         status === "aceito"
-          ? "Inscri\u00e7\u00e3o enviada! Aguarde aprova\u00e7\u00e3o do professor."
+          ? "Inscrição enviada! Aguarde aprovação do professor."
           : "Convite recusado.",
         [
           {
@@ -177,21 +261,34 @@ export default function ConviteDetalhesScreen() {
   }
 
   function formatarData(dataStr: string): string {
-    const data = new Date(dataStr);
-    return data.toLocaleDateString("pt-BR", {
-      weekday: "long",
-      day: "2-digit",
-      month: "long",
-      year: "numeric",
-    });
+    try {
+      if (!dataStr) return 'Data inválida';
+      // Espera formato YYYY-MM-DD
+      const [ano, mes, dia] = dataStr.split('-');
+      if (!ano || !mes || !dia) return 'Data inválida';
+      const data = new Date(parseInt(ano), parseInt(mes) - 1, parseInt(dia));
+      if (isNaN(data.getTime())) {
+        return 'Data inválida';
+      }
+      return data.toLocaleDateString("pt-BR", {
+        weekday: "long",
+        day: "2-digit",
+        month: "long",
+        year: "numeric",
+      });
+    } catch (e) {
+      return 'Data inválida';
+    }
   }
 
-  function formatarHora(dataStr: string): string {
-    const data = new Date(dataStr);
-    return data.toLocaleTimeString("pt-BR", {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+  function formatarHora(horaStr: string): string {
+    try {
+      if (!horaStr) return '--:--';
+      // Espera formato HH:MM ou HH:MM:SS
+      return horaStr.substring(0, 5);
+    } catch (e) {
+      return '--:--';
+    }
   }
 
   if (loading) {
@@ -217,7 +314,7 @@ export default function ConviteDetalhesScreen() {
     );
   }
 
-  const vagasRestantes = convite.vagas_disponiveis - convite.vagas_ocupadas;
+  const vagasRestantes = Math.max(0, (convite.vagas_total || 1) - inscritos);
   const jaRespondeu = !!convite.minha_resposta;
   const statusInscricao = convite.minha_resposta?.status;
   const aceitou = statusInscricao === "pendente" || statusInscricao === "aprovado";
@@ -229,224 +326,123 @@ export default function ConviteDetalhesScreen() {
 
       <ScrollView contentContainerStyle={styles.content}>
         {/* Status Badge */}
-        {jaRespondeu && (
-          <View
-            style={[
-              styles.statusBadge,
-              statusInscricao === "pendente" ? styles.statusPendente :
-              statusInscricao === "aprovado" ? styles.statusAceito :
-              styles.statusRecusado,
-            ]}
-          >
-            <Ionicons
-              name={
-                statusInscricao === "pendente" ? "time" :
-                statusInscricao === "aprovado" ? "checkmark-circle" :
-                "close-circle"
-              }
-              size={20}
-              color="#FFF"
-            />
-            <Text style={styles.statusText}>
-              {statusInscricao === "pendente" && "Inscri\u00e7\u00e3o pendente de aprova\u00e7\u00e3o"}
-              {statusInscricao === "aprovado" && "Inscri\u00e7\u00e3o aprovada!"}
-              {statusInscricao === "recusado" && "Voc\u00ea recusou este convite"}
-            </Text>
+        <View style={styles.statusContainer}>
+          <View style={[styles.statusBadge, { backgroundColor: conviteFechado ? "#EF4444" : "#10B981" }]}>
+            <Ionicons name={conviteFechado ? "close-circle" : "checkmark-circle"} size={16} color="#FFF" />
+            <Text style={styles.statusText}>{conviteFechado ? "Fechado" : "Disponível"}</Text>
           </View>
-        )}
+        </View>
 
-        {/* Professor Info */}
+        {/* Detalhes da Aula/Clínica */}
         <View style={styles.card}>
-          <View style={styles.cardHeader}>
-            <Ionicons name="person-circle-outline" size={32} color="#6D4AFF" />
-            <View style={styles.cardHeaderText}>
-              <Text style={styles.cardTitle}>Professor</Text>
-              <View style={styles.professorNameRow}>
-                <Text style={styles.professorName}>
-                  {convite.professor?.name || "Professor"}
-                </Text>
-                <TouchableOpacity
-                  style={styles.verPerfilButton}
-                  onPress={() => {
-                    router.push({
-                      pathname: "/perfil-empresa/[id]",
-                      params: { id: convite.professor_id }
-                    });
-                  }}
-                >
-                  <Text style={styles.verPerfilText}>Ver perfil</Text>
-                </TouchableOpacity>
-              </View>
+          <Text style={styles.cardTitle}>{isClinica ? convite.titulo : `Aula ${convite.tipo_aula}`}</Text>
+          
+          <View style={styles.detalhesGrid}>
+            <View style={styles.detalheItem}>
+              <Ionicons name="calendar" size={20} color="#6D4AFF" />
+              <Text style={styles.detalheLabel}>Data</Text>
+              <Text style={styles.detalheValor}>
+                {isClinica 
+                  ? (convite.data_hora ? new Date(convite.data_hora).toLocaleDateString("pt-BR") : "N/A")
+                  : formatarData(convite.data_aula || "")}
+              </Text>
+            </View>
+
+            <View style={styles.detalheItem}>
+              <Ionicons name="time" size={20} color="#6D4AFF" />
+              <Text style={styles.detalheLabel}>Horário</Text>
+              <Text style={styles.detalheValor}>
+                {isClinica 
+                  ? (convite.data_hora ? new Date(convite.data_hora).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "N/A")
+                  : formatarHora(convite.horario || "")}
+              </Text>
+            </View>
+
+            <View style={styles.detalheItem}>
+              <Ionicons name="location" size={20} color="#6D4AFF" />
+              <Text style={styles.detalheLabel}>Local</Text>
+              <Text style={styles.detalheValor}>{convite.local || convite.localizacao || "N/A"}</Text>
+            </View>
+
+            <View style={styles.detalheItem}>
+              <Ionicons name="time" size={20} color="#6D4AFF" />
+              <Text style={styles.detalheLabel}>Duração</Text>
+              <Text style={styles.detalheValor}>{convite.duracao || convite.duracao_minutos || 0} min</Text>
+            </View>
+
+            <View style={styles.detalheItem}>
+              <Ionicons name="cash" size={20} color="#6D4AFF" />
+              <Text style={styles.detalheLabel}>Preço</Text>
+              <Text style={styles.detalheValor}>R$ {convite.preco || "0,00"}</Text>
+            </View>
+
+            <View style={styles.detalheItem}>
+              <Ionicons name="people" size={20} color="#6D4AFF" />
+              <Text style={styles.detalheLabel}>Vagas</Text>
+              <Text style={styles.detalheValor}>{vagasRestantes}/{convite.vagas_total}</Text>
             </View>
           </View>
 
-          {/* Contato do Professor */}
-          {(convite.professor?.telefone || convite.professor?.whatsapp || convite.professor?.email) && (
-            <View style={styles.contatoContainer}>
-              <Text style={styles.contatoTitle}>Falar com professor</Text>
-              
-              {convite.professor?.whatsapp && (
-                <TouchableOpacity
-                  style={styles.contatoButton}
-                  onPress={() => {
-                    const numero = convite.professor?.whatsapp?.replace(/\D/g, '');
-                    const url = `https://wa.me/55${numero}`;
-                    Alert.alert(
-                      "WhatsApp",
-                      "Abrir conversa no WhatsApp?",
-                      [
-                        { text: "Cancelar", style: "cancel" },
-                        { text: "Abrir", onPress: async () => {
-                          const { Linking } = await import('react-native');
-                          Linking.openURL(url).catch(() => {
-                            Alert.alert("Erro", "Não foi possível abrir o WhatsApp");
-                          });
-                        }}
-                      ]
-                    );
-                  }}
-                >
-                  <Ionicons name="logo-whatsapp" size={20} color="#25D366" />
-                  <Text style={styles.contatoText}>{convite.professor.whatsapp}</Text>
-                  <Text style={styles.contatoHint}>(WhatsApp)</Text>
-                </TouchableOpacity>
-              )}
-
-              {convite.professor?.telefone && !convite.professor?.whatsapp && (
-                <TouchableOpacity style={styles.contatoButton}>
-                  <Ionicons name="call-outline" size={20} color="#6D4AFF" />
-                  <Text style={styles.contatoText}>{convite.professor.telefone}</Text>
-                </TouchableOpacity>
-              )}
-
-              {convite.professor?.email && (
-                <TouchableOpacity style={styles.contatoButton}>
-                  <Ionicons name="mail-outline" size={20} color="#6D4AFF" />
-                  <Text style={styles.contatoText}>{convite.professor.email}</Text>
-                </TouchableOpacity>
-              )}
+          {convite.descricao && (
+            <View style={styles.descricaoContainer}>
+              <Text style={styles.descricaoLabel}>Descrição</Text>
+              <Text style={styles.descricaoTexto}>{convite.descricao}</Text>
             </View>
           )}
         </View>
 
-        {/* Detalhes da Aula */}
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Detalhes da Aula</Text>
-
-          <View style={styles.detailRow}>
-            <Ionicons name="calendar-outline" size={20} color="#6B7280" />
-            <View style={styles.detailContent}>
-              <Text style={styles.detailLabel}>Data e Hora</Text>
-              <Text style={styles.detailValue}>
-                {formatarData(convite.data)}
-              </Text>
-              <Text style={styles.detailValue}>{formatarHora(convite.data)}</Text>
-            </View>
-          </View>
-
-          <View style={styles.detailRow}>
-            <Ionicons name="location-outline" size={20} color="#6B7280" />
-            <View style={styles.detailContent}>
-              <Text style={styles.detailLabel}>Local</Text>
-              <Text style={styles.detailValue}>{convite.local}</Text>
-            </View>
-          </View>
-
-          <View style={styles.detailRow}>
-            <Ionicons name="people-outline" size={20} color="#6B7280" />
-            <View style={styles.detailContent}>
-              <Text style={styles.detailLabel}>Tipo de Aula</Text>
-              <Text style={styles.detailValue}>{convite.tipo_aula}</Text>
-            </View>
-          </View>
-
-          <View style={styles.detailRow}>
-            <Ionicons name="time-outline" size={20} color="#6B7280" />
-            <View style={styles.detailContent}>
-              <Text style={styles.detailLabel}>Duração</Text>
-              <Text style={styles.detailValue}>{convite.duracao} minutos</Text>
-            </View>
-          </View>
-
-          <View style={styles.detailRow}>
-            <Ionicons name="pricetag-outline" size={20} color="#6B7280" />
-            <View style={styles.detailContent}>
-              <Text style={styles.detailLabel}>Preço (por pessoa)</Text>
-              <Text style={styles.detailValue}>
-                R$ {convite.preco.toFixed(2)}
-              </Text>
-            </View>
-          </View>
-
-          <View style={styles.detailRow}>
-            <Ionicons name="ribbon-outline" size={20} color="#6B7280" />
-            <View style={styles.detailContent}>
-              <Text style={styles.detailLabel}>Categorias</Text>
-              <Text style={styles.detailValue}>
-                {convite.categorias.join(", ")}
-              </Text>
-            </View>
-          </View>
-
-          <View style={styles.detailRow}>
-            <Ionicons name="people-circle-outline" size={20} color="#6B7280" />
-            <View style={styles.detailContent}>
-              <Text style={styles.detailLabel}>Vagas</Text>
-              <Text style={styles.detailValue}>
-                {vagasRestantes} de {convite.vagas_disponiveis} disponíveis
-              </Text>
-            </View>
-          </View>
-        </View>
-
-        {/* Descrição */}
-        {convite.descricao && (
+        {/* Professor */}
+        {convite.professor && (
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>Descrição</Text>
-            <Text style={styles.descricao}>{convite.descricao}</Text>
+            <Text style={styles.cardTitle}>Professor</Text>
+            <View style={styles.professorContainer}>
+              <View>
+                <Text style={styles.professorNome}>{convite.professor.name}</Text>
+                <Text style={styles.professorEmail}>{convite.professor.email}</Text>
+              </View>
+            </View>
+          </View>
+        )}
+
+        {/* Minha Resposta */}
+        {jaRespondeu && (
+          <View style={[styles.card, { backgroundColor: aceitou ? "#ECFDF5" : "#FEF2F2" }]}>
+            <Text style={[styles.cardTitle, { color: aceitou ? "#059669" : "#DC2626" }]}>
+              {aceitou ? "✓ Você aceitou este convite" : "✗ Você recusou este convite"}
+            </Text>
           </View>
         )}
 
         {/* Botões de Ação */}
         {!jaRespondeu && !conviteFechado && (
-          <View style={styles.actionsContainer}>
+          <View style={styles.botoesContainer}>
             <TouchableOpacity
-              style={[styles.button, styles.buttonRecusar]}
-              onPress={() => handleResposta("recusado")}
-              disabled={respondendo}
-            >
-              <Ionicons name="close-circle-outline" size={24} color="#EF4444" />
-              <Text style={[styles.buttonText, styles.buttonTextRecusar]}>
-                Recusar
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.button, styles.buttonAceitar]}
+              style={[styles.botao, styles.botaoAceitar]}
               onPress={() => handleResposta("aceito")}
               disabled={respondendo}
             >
-              {respondendo ? (
-                <ActivityIndicator color="#FFF" />
-              ) : (
-                <>
-                  <Ionicons name="checkmark-circle-outline" size={24} color="#FFF" />
-                  <Text style={styles.buttonText}>Aceitar</Text>
-                </>
-              )}
+              <Ionicons name="checkmark-circle" size={20} color="#FFF" />
+              <Text style={styles.botaoTexto}>Aceitar</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.botao, styles.botaoRecusar]}
+              onPress={() => handleResposta("recusado")}
+              disabled={respondendo}
+            >
+              <Ionicons name="close-circle" size={20} color="#FFF" />
+              <Text style={styles.botaoTexto}>Recusar</Text>
             </TouchableOpacity>
           </View>
         )}
 
-        {conviteFechado && !jaRespondeu && (
-          <View style={styles.warningCard}>
-            <Ionicons name="alert-circle" size={24} color="#F59E0B" />
-            <Text style={styles.warningText}>
-              Este convite não está mais disponível
-            </Text>
+        {conviteFechado && (
+          <View style={styles.card}>
+            <Text style={styles.avisoTexto}>Este convite não está mais disponível para inscrições.</Text>
           </View>
         )}
       </ScrollView>
+
       <BottomTabBar />
     </View>
   );
@@ -455,7 +451,7 @@ export default function ConviteDetalhesScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#F3F4F6",
+    backgroundColor: "#F9FAFB",
   },
   loadingContainer: {
     flex: 1,
@@ -466,37 +462,32 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
-    padding: 32,
+    paddingHorizontal: 20,
   },
   emptyText: {
     fontSize: 16,
     color: "#9CA3AF",
-    marginTop: 16,
+    marginTop: 12,
+    textAlign: "center",
   },
   content: {
     padding: 16,
-    paddingBottom: 32,
+    paddingBottom: 100,
+  },
+  statusContainer: {
+    marginBottom: 16,
   },
   statusBadge: {
     flexDirection: "row",
     alignItems: "center",
-    padding: 12,
-    borderRadius: 12,
-    marginBottom: 16,
-    gap: 8,
-  },
-  statusPendente: {
-    backgroundColor: "#F59E0B",
-  },
-  statusAceito: {
-    backgroundColor: "#10B981",
-  },
-  statusRecusado: {
-    backgroundColor: "#EF4444",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+    alignSelf: "flex-start",
   },
   statusText: {
     color: "#FFF",
-    fontSize: 14,
+    marginLeft: 8,
     fontWeight: "600",
   },
   card: {
@@ -504,145 +495,93 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: 16,
     marginBottom: 16,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-    elevation: 2,
-  },
-  cardHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-  },
-  cardHeaderText: {
-    flex: 1,
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
   },
   cardTitle: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#9CA3AF",
-    textTransform: "uppercase",
-    marginBottom: 8,
-  },
-  professorName: {
-    fontSize: 20,
+    fontSize: 18,
     fontWeight: "700",
     color: "#1F2937",
-  },
-  detailRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
     marginBottom: 16,
-    gap: 12,
   },
-  detailContent: {
-    flex: 1,
+  detalhesGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    marginBottom: 16,
   },
-  detailLabel: {
+  detalheItem: {
+    width: "50%",
+    marginBottom: 16,
+    paddingRight: 8,
+  },
+  detalheLabel: {
     fontSize: 12,
-    fontWeight: "600",
     color: "#9CA3AF",
-    marginBottom: 4,
+    marginTop: 4,
   },
-  detailValue: {
+  detalheValor: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: "#1F2937",
+    marginTop: 2,
+  },
+  descricaoContainer: {
+    borderTopWidth: 1,
+    borderTopColor: "#E5E7EB",
+    paddingTop: 12,
+  },
+  descricaoLabel: {
+    fontSize: 12,
+    color: "#9CA3AF",
+    marginBottom: 8,
+  },
+  descricaoTexto: {
+    fontSize: 14,
+    color: "#4B5563",
+    lineHeight: 20,
+  },
+  professorContainer: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  professorNome: {
     fontSize: 16,
     fontWeight: "600",
     color: "#1F2937",
   },
-  descricao: {
-    fontSize: 14,
-    color: "#6B7280",
-    lineHeight: 20,
+  professorEmail: {
+    fontSize: 13,
+    color: "#9CA3AF",
+    marginTop: 4,
   },
-  actionsContainer: {
+  botoesContainer: {
     flexDirection: "row",
     gap: 12,
-    marginTop: 8,
+    marginBottom: 16,
   },
-  button: {
+  botao: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    padding: 16,
-    borderRadius: 12,
+    paddingVertical: 12,
+    borderRadius: 8,
     gap: 8,
   },
-  buttonAceitar: {
-    backgroundColor: "#6D4AFF",
+  botaoAceitar: {
+    backgroundColor: "#10B981",
   },
-  buttonRecusar: {
-    backgroundColor: "#FFF",
-    borderWidth: 2,
-    borderColor: "#EF4444",
+  botaoRecusar: {
+    backgroundColor: "#EF4444",
   },
-  buttonText: {
-    fontSize: 16,
-    fontWeight: "700",
+  botaoTexto: {
     color: "#FFF",
-  },
-  buttonTextRecusar: {
-    color: "#EF4444",
-  },
-  warningCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#FEF3C7",
-    padding: 16,
-    borderRadius: 12,
-    gap: 12,
-    marginTop: 8,
-  },
-  warningText: {
-    flex: 1,
+    fontWeight: "600",
     fontSize: 14,
-    fontWeight: "600",
-    color: "#92400E",
   },
-  contatoContainer: {
-    marginTop: 16,
-    paddingTop: 16,
-    borderTopWidth: 1,
-    borderTopColor: "#E5E7EB",
-  },
-  contatoTitle: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#9CA3AF",
-    marginBottom: 12,
-  },
-  contatoButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingVertical: 8,
-  },
-  contatoText: {
+  avisoTexto: {
     fontSize: 14,
-    fontWeight: "600",
-    color: "#1F2937",
-  },
-  contatoHint: {
-    fontSize: 12,
     color: "#9CA3AF",
-    marginLeft: 4,
-  },
-  professorNameRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-  },
-  verPerfilButton: {
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: "#6D4AFF",
-  },
-  verPerfilText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#6D4AFF",
+    textAlign: "center",
   },
 });

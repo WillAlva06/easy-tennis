@@ -37,7 +37,7 @@ const FEATURES: PlanFeature[] = [
 
 export default function PlanosScreen() {
   const router = useRouter();
-  const { planoInfo, isPremium, reload } = usePlano();
+  const { planoInfo, isPremium, refreshPlano } = usePlano();
   const [loading, setLoading] = useState(false);
 
   async function handleUpgrade() {
@@ -56,7 +56,7 @@ export default function PlanosScreen() {
       // Simular upgrade (sem pagamento real)
       const { error } = await supabase
         .from("profiles")
-        .update({ plano: "premium" })
+        .update({ plan_type: "premium" })
         .eq("id", user.id);
 
       if (error) {
@@ -65,7 +65,7 @@ export default function PlanosScreen() {
       }
 
       // Recarregar dados do plano
-      await reload();
+      await refreshPlano();
 
       Alert.alert(
         "🎉 Upgrade Realizado!",
@@ -100,7 +100,7 @@ export default function PlanosScreen() {
 
               const { error } = await supabase
                 .from("profiles")
-                .update({ plano: "free" })
+                .update({ plan_type: "free" })
                 .eq("id", user.id);
 
               if (error) {
@@ -108,7 +108,7 @@ export default function PlanosScreen() {
                 return;
               }
 
-              await reload();
+              await refreshPlano();
 
               Alert.alert("Plano Cancelado", "Você voltou para o plano Free.", [
                 { text: "OK", onPress: () => router.back() },
@@ -232,7 +232,7 @@ export default function PlanosScreen() {
           <Text style={styles.infoText}>
             {isPremium
               ? "Você tem acesso a todos os recursos Premium! Aproveite descontos exclusivos, estatísticas completas e muito mais."
-              : "Upgrade para Premium e desbloqueie todos os recursos do Easy Tennis! Descontos em lojas, acesso a professores, estatísticas completas e muito mais."}
+              : "Upgrade para Premium e desbloqueie todos os recursos do +Tennis! Descontos em lojas, acesso a professores, estatísticas completas e muito mais."}
           </Text>
         </View>
       </ScrollView>

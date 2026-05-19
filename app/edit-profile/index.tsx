@@ -1,4 +1,5 @@
 // app/edit-profile/index.tsx
+
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
@@ -6,7 +7,6 @@ import {
   ActivityIndicator,
   Alert,
   Image,
-  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -22,6 +22,7 @@ import AppHeader from "../../components/AppHeader";
 import { useAuth } from "../../context/AuthContext";
 import { supabase } from "../../lib/supabase";
 import { CITIES, ESTADOS } from "../../utils/cities";
+import { converterParaWhatsApp } from "../../utils/whatsapp_formatter";
 
 const categorias = [
   "Avançado",
@@ -49,22 +50,6 @@ const generoOptions = [
   { label: "Prefiro não informar", value: "nao_informado" },
 ];
 
-// ✅ AVATARES COM IONICONS (sempre funcionam!)
-const AVATARES = [
-  { icon: "tennisball", color: "#6D4AFF", bg: "#F5F0FF" },
-  { icon: "trophy", color: "#10B981", bg: "#ECFDF5" },
-  { icon: "star", color: "#EF4444", bg: "#FEF2F2" },
-  { icon: "heart", color: "#EC4899", bg: "#FDF2F8" },
-  { icon: "flash", color: "#3B82F6", bg: "#EFF6FF" },
-  { icon: "flame", color: "#F59E0B", bg: "#FFFBEB" },
-  { icon: "rocket", color: "#8B5CF6", bg: "#FAF5FF" },
-  { icon: "diamond", color: "#14B8A6", bg: "#F0FDFA" },
-  { icon: "shield-checkmark", color: "#06B6D4", bg: "#ECFEFF" },
-  { icon: "medal", color: "#F97316", bg: "#FFF7ED" },
-  { icon: "sparkles", color: "#A855F7", bg: "#FAF5FF" },
-  { icon: "planet", color: "#6366F1", bg: "#EEF2FF" },
-];
-
 export default function EditProfile() {
   const { user } = useAuth();
   const userId = user?.id ?? null;
@@ -86,8 +71,7 @@ export default function EditProfile() {
   const [mes, setMes] = useState("");
   const [ano, setAno] = useState("");
   const [fotoUrl, setFotoUrl] = useState("");
-  const [showAvatarModal, setShowAvatarModal] = useState(false);
-  
+
   // Estados para alterar senha
   const [senhaAtual, setSenhaAtual] = useState("");
   const [novaSenha, setNovaSenha] = useState("");
@@ -110,9 +94,7 @@ export default function EditProfile() {
         .eq("id", userId)
         .single();
 
-      if (error) {
-        return;
-      }
+      if (error) return;
 
       if (data) {
         setName(data.name ?? "");
@@ -126,12 +108,14 @@ export default function EditProfile() {
         setRacket(data.racket ?? "");
         setGenero(data.genero ?? "");
         if (data.data_nascimento) {
-          const [y, m, d] = data.data_nascimento.split('-');
+          const [y, m, d] = data.data_nascimento.split("-");
           setAno(y);
           setMes(m);
           setDia(d);
         }
-        setFotoUrl(data.foto_url ?? "");
+        // Ignorar avatar_* — tratar como sem foto
+        const url = data.foto_url ?? "";
+        setFotoUrl(url.startsWith("avatar_") ? "" : url);
       }
     }
 
@@ -143,16 +127,10 @@ export default function EditProfile() {
   ====================================================== */
   function formatTelefone(text: string) {
     const cleaned = text.replace(/\D/g, "");
-
-    if (cleaned.length <= 2) {
-      return cleaned;
-    } else if (cleaned.length <= 7) {
-      return `(${cleaned.slice(0, 2)}) ${cleaned.slice(2)}`;
-    } else if (cleaned.length <= 11) {
-      return `(${cleaned.slice(0, 2)}) ${cleaned.slice(2, 7)}-${cleaned.slice(7)}`;
-    } else {
-      return `(${cleaned.slice(0, 2)}) ${cleaned.slice(2, 7)}-${cleaned.slice(7, 11)}`;
-    }
+    if (cleaned.length <= 2) return cleaned;
+    if (cleaned.length <= 7) return `(${cleaned.slice(0, 2)}) ${cleaned.slice(2)}`;
+    if (cleaned.length <= 11) return `(${cleaned.slice(0, 2)}) ${cleaned.slice(2, 7)}-${cleaned.slice(7)}`;
+    return `(${cleaned.slice(0, 2)}) ${cleaned.slice(2, 7)}-${cleaned.slice(7, 11)}`;
   }
 
   /* ======================================================
@@ -163,10 +141,7 @@ export default function EditProfile() {
       "⚠️ Deletar Conta",
       "Tem certeza que deseja deletar sua conta? Esta ação é IRREVERSÍVEL e todos os seus dados serão permanentemente removidos:\n\n• Perfil e estatísticas\n• Histórico de partidas\n• Rankings e torneios\n• Conquistas e XP\n• Todos os dados pessoais",
       [
-        {
-          text: "Cancelar",
-          style: "cancel",
-        },
+        { text: "Cancelar", style: "cancel" },
         {
           text: "Deletar",
           style: "destructive",
@@ -175,35 +150,25 @@ export default function EditProfile() {
               "🚨 Última Confirmação",
               "Digite DELETAR para confirmar a exclusão permanente da sua conta.",
               [
-                {
-                  text: "Cancelar",
-                  style: "cancel",
-                },
+                { text: "Cancelar", style: "cancel" },
                 {
                   text: "Confirmar Exclusão",
                   style: "destructive",
                   onPress: async () => {
                     try {
                       setLoading(true);
-                      
-                      const { data, error } = await supabase.rpc('delete_user_account');
-                      
+                      const { data, error } = await supabase.rpc("delete_user_account");
                       if (error) throw error;
-                      
                       if (data && data.success) {
-                        Alert.alert(
-                          "✅ Conta Deletada",
-                          "Sua conta foi deletada com sucesso. Sentiremos sua falta!",
-                          [
-                            {
-                              text: "OK",
-                              onPress: () => {
-                                supabase.auth.signOut();
-                                router.replace("/auth/login");
-                              },
+                        Alert.alert("✅ Conta Deletada", "Sua conta foi deletada com sucesso. Sentiremos sua falta!", [
+                          {
+                            text: "OK",
+                            onPress: () => {
+                              supabase.auth.signOut();
+                              router.replace("/auth/login");
                             },
-                          ]
-                        );
+                          },
+                        ]);
                       } else {
                         throw new Error(data?.error || "Erro ao deletar conta");
                       }
@@ -230,43 +195,32 @@ export default function EditProfile() {
       Alert.alert("Atenção", "Preencha todos os campos de senha.");
       return;
     }
-
     if (novaSenha.length < 6) {
       Alert.alert("Atenção", "A nova senha deve ter pelo menos 6 caracteres.");
       return;
     }
-
     if (novaSenha !== confirmarNovaSenha) {
       Alert.alert("Atenção", "As senhas não coincidem.");
       return;
     }
 
     setAlterandoSenha(true);
-
     try {
-      // Primeiro, reautenticar com a senha atual
-      const { data: { user: currentUser }, error: signInError } = await supabase.auth.signInWithPassword({
+      const { error: signInError } = await supabase.auth.signInWithPassword({
         email: user?.email || "",
         password: senhaAtual,
       });
-
       if (signInError) {
         Alert.alert("Erro", "Senha atual incorreta.");
         setAlterandoSenha(false);
         return;
       }
-
-      // Atualizar para a nova senha
-      const { error: updateError } = await supabase.auth.updateUser({
-        password: novaSenha,
-      });
-
+      const { error: updateError } = await supabase.auth.updateUser({ password: novaSenha });
       if (updateError) {
         Alert.alert("Erro", "Não foi possível alterar a senha: " + updateError.message);
         setAlterandoSenha(false);
         return;
       }
-
       Alert.alert("Sucesso!", "Senha alterada com sucesso!");
       setSenhaAtual("");
       setNovaSenha("");
@@ -297,9 +251,8 @@ export default function EditProfile() {
         .replace(/[\u0300-\u036f]/g, "")
         .replace(/[^a-z0-9]/g, "_")
         .replace(/_+/g, "_")
-        .replace(/^_|_$/g, "");
-      
-      finalUsername = finalUsername.substring(0, 15);
+        .replace(/^_|_$/g, "")
+        .substring(0, 15);
       const randomNum = Math.floor(1000 + Math.random() * 9000);
       finalUsername = finalUsername + "_" + randomNum;
     }
@@ -309,6 +262,7 @@ export default function EditProfile() {
       name,
       username: finalUsername,
       telefone: telefone || null,
+      whatsapp: telefone ? converterParaWhatsApp(telefone) : null,
       estado: state,
       cidade: city,
       categoria: category,
@@ -316,7 +270,10 @@ export default function EditProfile() {
       backhand,
       racket,
       genero: genero || null,
-      data_nascimento: (dia && mes && ano) ? `${ano}-${mes.padStart(2, '0')}-${dia.padStart(2, '0')}` : null,
+      data_nascimento:
+        dia && mes && ano
+          ? `${ano}-${mes.padStart(2, "0")}-${dia.padStart(2, "0")}`
+          : null,
       foto_url: fotoUrl || null,
       updated_at: new Date(),
     };
@@ -335,6 +292,7 @@ export default function EditProfile() {
     Alert.alert("Sucesso", "Perfil atualizado!");
     router.back();
   }
+
   /* ======================================================
         ESCOLHER FOTO DA GALERIA E FAZER UPLOAD
   ====================================================== */
@@ -354,43 +312,29 @@ export default function EditProfile() {
 
     if (!result.canceled && result.assets[0]) {
       const imageUri = result.assets[0].uri;
-      
       try {
         setUploadingPhoto(true);
-        
         const base64 = await FileSystem.readAsStringAsync(imageUri, {
           encoding: FileSystem.EncodingType.Base64,
         });
-        
         const arrayBuffer = decode(base64);
-        
         const fileExt = imageUri.split(".").pop();
         const fileName = `${userId}_${Date.now()}.${fileExt}`;
-        
-        const { data: uploadData, error: uploadError } = await supabase.storage
+        const { error: uploadError } = await supabase.storage
           .from("avatars")
           .upload(fileName, arrayBuffer, {
             contentType: `image/${fileExt}`,
             upsert: true,
           });
-        
         if (uploadError) {
           Alert.alert("Erro no Upload", `Não foi possível fazer upload da foto: ${uploadError.message}`);
           setUploadingPhoto(false);
           return;
         }
-        
-        
-        const { data: urlData } = supabase.storage
-          .from("avatars")
-          .getPublicUrl(fileName);
-        
-        
+        const { data: urlData } = supabase.storage.from("avatars").getPublicUrl(fileName);
         setFotoUrl(urlData.publicUrl);
         setUploadingPhoto(false);
-        
         Alert.alert("Sucesso", "Foto enviada com sucesso! Clique em Salvar para atualizar seu perfil.");
-        
       } catch (error) {
         Alert.alert("Erro", `Não foi possível processar a imagem: ${error}`);
         setUploadingPhoto(false);
@@ -399,49 +343,17 @@ export default function EditProfile() {
   }
 
   /* ======================================================
-        ESCOLHER AVATAR (AGORA COM IONICONS!)
-  ====================================================== */
-  function escolherAvatar(index: number) {
-    const avatarId = `avatar_${index}`;
-    setFotoUrl(avatarId);
-    setShowAvatarModal(false);
-  }
-
-  /* ======================================================
-        RENDERIZAR AVATAR (ÍCONE OU IMAGEM)
+        RENDERIZAR FOTO (IMAGEM REAL OU ÍCONE PERSON)
   ====================================================== */
   function renderAvatar(url: string, size: number = 120) {
-    // Se começa com "avatar_", é um ícone do Ionicons
-    if (url && url.startsWith("avatar_")) {
-      const index = parseInt(url.replace("avatar_", ""));
-      const avatar = AVATARES[index];
-      if (avatar) {
-        return (
-          <View
-            style={[
-              styles.photoImage,
-              {
-                width: size,
-                height: size,
-                borderRadius: size / 2,
-                backgroundColor: avatar.bg,
-                justifyContent: "center",
-                alignItems: "center",
-              },
-            ]}
-          >
-            <Ionicons name={avatar.icon as any} size={size * 0.5} color={avatar.color} />
-          </View>
-        );
-      }
+    if (url && (url.startsWith("http") || url.startsWith("file") || url.includes("supabase"))) {
+      return (
+        <Image
+          source={{ uri: url }}
+          style={[styles.photoImage, { width: size, height: size, borderRadius: size / 2 }]}
+        />
+      );
     }
-
-    // Se é uma URL normal, mostrar imagem
-    if (url && (url.startsWith("http") || url.startsWith("file"))) {
-      return <Image source={{ uri: url }} style={[styles.photoImage, { width: size, height: size, borderRadius: size / 2 }]} />;
-    }
-
-    // Placeholder padrão
     return (
       <View style={[styles.photoPlaceholder, { width: size, height: size, borderRadius: size / 2 }]}>
         <Ionicons name="person" size={size * 0.5} color="#D1D5DB" />
@@ -452,8 +364,7 @@ export default function EditProfile() {
   /* ======================================================
         CIDADES DISPONÍVEIS PARA O ESTADO SELECIONADO
   ====================================================== */
-  const availableCities =
-    state && CITIES[state] ? CITIES[state] : [];
+  const availableCities = state && CITIES[state] ? CITIES[state] : [];
 
   return (
     <View style={{ flex: 1, backgroundColor: "#FFF" }}>
@@ -467,13 +378,13 @@ export default function EditProfile() {
         {/* SEÇÃO DE FOTO */}
         <View style={styles.photoSection}>
           <Text style={styles.sectionTitle}>Foto de Perfil</Text>
-          
+
           {/* Preview da Foto */}
           <View style={styles.photoPreview}>
             {renderAvatar(fotoUrl, 120)}
           </View>
 
-          {/* Botões de Ação */}
+          {/* Botão de Ação */}
           <View style={styles.photoButtons}>
             <TouchableOpacity
               style={[styles.photoButton, uploadingPhoto && styles.photoButtonDisabled]}
@@ -491,14 +402,6 @@ export default function EditProfile() {
                   <Text style={styles.photoButtonText}>Escolher Foto</Text>
                 </>
               )}
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.photoButton}
-              onPress={() => setShowAvatarModal(true)}
-            >
-              <Ionicons name="happy-outline" size={20} color="#6D4AFF" />
-              <Text style={styles.photoButtonText}>Escolher Avatar</Text>
             </TouchableOpacity>
           </View>
 
@@ -530,9 +433,7 @@ export default function EditProfile() {
           keyboardType="phone-pad"
           maxLength={15}
         />
-        <Text style={styles.hint}>
-          Usado para contato quando alguém aceitar seu convite
-        </Text>
+        <Text style={styles.hint}>Usado para contato quando alguém aceitar seu convite</Text>
 
         {/* ESTADO */}
         <Dropdown
@@ -580,16 +481,14 @@ export default function EditProfile() {
         />
 
         {/* DATA DE NASCIMENTO */}
-        <View style={{ flexDirection: 'row', gap: 8 }}>
+        <View style={{ flexDirection: "row", gap: 8 }}>
           <TextInput
             style={[styles.input, { flex: 1 }]}
             placeholder="Dia"
             value={dia}
             onChangeText={(text) => {
-              const cleaned = text.replace(/\D/g, '');
-              if (cleaned.length <= 2 && parseInt(cleaned || '0') <= 31) {
-                setDia(cleaned);
-              }
+              const cleaned = text.replace(/\D/g, "");
+              if (cleaned.length <= 2 && parseInt(cleaned || "0") <= 31) setDia(cleaned);
             }}
             keyboardType="number-pad"
             maxLength={2}
@@ -599,10 +498,8 @@ export default function EditProfile() {
             placeholder="Mês"
             value={mes}
             onChangeText={(text) => {
-              const cleaned = text.replace(/\D/g, '');
-              if (cleaned.length <= 2 && parseInt(cleaned || '0') <= 12) {
-                setMes(cleaned);
-              }
+              const cleaned = text.replace(/\D/g, "");
+              if (cleaned.length <= 2 && parseInt(cleaned || "0") <= 12) setMes(cleaned);
             }}
             keyboardType="number-pad"
             maxLength={2}
@@ -612,10 +509,8 @@ export default function EditProfile() {
             placeholder="Ano"
             value={ano}
             onChangeText={(text) => {
-              const cleaned = text.replace(/\D/g, '');
-              if (cleaned.length <= 4) {
-                setAno(cleaned);
-              }
+              const cleaned = text.replace(/\D/g, "");
+              if (cleaned.length <= 4) setAno(cleaned);
             }}
             keyboardType="number-pad"
             maxLength={4}
@@ -675,6 +570,26 @@ export default function EditProfile() {
           </Text>
         </TouchableOpacity>
 
+        {/* SEÇÃO: NOTIFICAÇÕES */}
+        <View style={styles.notificationsSection}>
+          <Text style={styles.sectionTitle}>Notificações</Text>
+          <TouchableOpacity
+            style={styles.notificationsButton}
+            onPress={() => router.push("/configuracoes/notificacoes" as any)}
+          >
+            <View style={styles.notificationsButtonContent}>
+              <View style={styles.notificationsIconContainer}>
+                <Ionicons name="notifications" size={24} color="#6D4AFF" />
+              </View>
+              <View style={styles.notificationsTextContainer}>
+                <Text style={styles.notificationsButtonTitle}>Preferências de Notificações</Text>
+                <Text style={styles.notificationsButtonSubtitle}>Escolha quais notificações deseja receber</Text>
+              </View>
+            </View>
+            <Ionicons name="chevron-forward" size={24} color="#D1D5DB" />
+          </TouchableOpacity>
+        </View>
+
         {/* SEÇÃO DE ALTERAR SENHA */}
         <View style={styles.passwordSection}>
           <Text style={styles.passwordTitle}>🔒 Alterar Senha</Text>
@@ -682,7 +597,6 @@ export default function EditProfile() {
             Para alterar sua senha, preencha os campos abaixo.
           </Text>
 
-          {/* Senha Atual */}
           <View style={styles.passwordInputContainer}>
             <TextInput
               style={styles.passwordInput}
@@ -692,19 +606,11 @@ export default function EditProfile() {
               secureTextEntry={!mostrarSenhaAtual}
               autoCapitalize="none"
             />
-            <TouchableOpacity
-              style={styles.eyeButton}
-              onPress={() => setMostrarSenhaAtual(!mostrarSenhaAtual)}
-            >
-              <Ionicons
-                name={mostrarSenhaAtual ? "eye-off-outline" : "eye-outline"}
-                size={22}
-                color="#999"
-              />
+            <TouchableOpacity style={styles.eyeButton} onPress={() => setMostrarSenhaAtual(!mostrarSenhaAtual)}>
+              <Ionicons name={mostrarSenhaAtual ? "eye-off-outline" : "eye-outline"} size={22} color="#999" />
             </TouchableOpacity>
           </View>
 
-          {/* Nova Senha */}
           <View style={styles.passwordInputContainer}>
             <TextInput
               style={styles.passwordInput}
@@ -714,19 +620,11 @@ export default function EditProfile() {
               secureTextEntry={!mostrarNovaSenha}
               autoCapitalize="none"
             />
-            <TouchableOpacity
-              style={styles.eyeButton}
-              onPress={() => setMostrarNovaSenha(!mostrarNovaSenha)}
-            >
-              <Ionicons
-                name={mostrarNovaSenha ? "eye-off-outline" : "eye-outline"}
-                size={22}
-                color="#999"
-              />
+            <TouchableOpacity style={styles.eyeButton} onPress={() => setMostrarNovaSenha(!mostrarNovaSenha)}>
+              <Ionicons name={mostrarNovaSenha ? "eye-off-outline" : "eye-outline"} size={22} color="#999" />
             </TouchableOpacity>
           </View>
 
-          {/* Confirmar Nova Senha */}
           <View style={styles.passwordInputContainer}>
             <TextInput
               style={styles.passwordInput}
@@ -736,19 +634,11 @@ export default function EditProfile() {
               secureTextEntry={!mostrarConfirmarSenha}
               autoCapitalize="none"
             />
-            <TouchableOpacity
-              style={styles.eyeButton}
-              onPress={() => setMostrarConfirmarSenha(!mostrarConfirmarSenha)}
-            >
-              <Ionicons
-                name={mostrarConfirmarSenha ? "eye-off-outline" : "eye-outline"}
-                size={22}
-                color="#999"
-              />
+            <TouchableOpacity style={styles.eyeButton} onPress={() => setMostrarConfirmarSenha(!mostrarConfirmarSenha)}>
+              <Ionicons name={mostrarConfirmarSenha ? "eye-off-outline" : "eye-outline"} size={22} color="#999" />
             </TouchableOpacity>
           </View>
 
-          {/* Botão Alterar Senha */}
           <TouchableOpacity
             style={styles.changePasswordButton}
             onPress={alterarSenha}
@@ -777,42 +667,10 @@ export default function EditProfile() {
           </TouchableOpacity>
         </View>
       </ScrollView>
-
-      {/* MODAL DE AVATARES */}
-      <Modal
-        visible={showAvatarModal}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowAvatarModal(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Escolha um Avatar</Text>
-            
-            <ScrollView contentContainerStyle={styles.avatarGrid}>
-              {AVATARES.map((avatar, index) => (
-                <TouchableOpacity
-                  key={index}
-                  style={[styles.avatarOption, { backgroundColor: avatar.bg }]}
-                  onPress={() => escolherAvatar(index)}
-                >
-                  <Ionicons name={avatar.icon as any} size={40} color={avatar.color} />
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-
-            <TouchableOpacity
-              style={styles.modalCloseButton}
-              onPress={() => setShowAvatarModal(false)}
-            >
-              <Text style={styles.modalCloseText}>Cancelar</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
     </View>
   );
 }
+
 /* ======================================================
       ESTILOS
 ====================================================== */
@@ -923,56 +781,47 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: "#EF4444",
   },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.5)",
-    justifyContent: "center",
-    alignItems: "center",
+  notificationsSection: {
+    marginTop: 20,
+    marginBottom: 20,
   },
-  modalContent: {
+  notificationsButton: {
     backgroundColor: "#FFF",
-    borderRadius: 16,
-    padding: 20,
-    width: "85%",
-    maxHeight: "70%",
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: "700",
-    color: "#1F2937",
-    marginBottom: 16,
-    textAlign: "center",
-  },
-  avatarGrid: {
+    borderRadius: 12,
+    padding: 16,
     flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "center",
+    alignItems: "center",
+    justifyContent: "space-between",
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+    marginBottom: 12,
+  },
+  notificationsButtonContent: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
     gap: 12,
   },
-  avatarOption: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    borderWidth: 2,
-    borderColor: "#E5E7EB",
+  notificationsIconContainer: {
+    width: 48,
+    height: 48,
+    borderRadius: 12,
+    backgroundColor: "#F3F4F6",
     justifyContent: "center",
     alignItems: "center",
   },
-  avatarImage: {
-    width: "100%",
-    height: "100%",
+  notificationsTextContainer: {
+    flex: 1,
   },
-  modalCloseButton: {
-    marginTop: 16,
-    paddingVertical: 12,
-    borderRadius: 8,
-    backgroundColor: "#F3F4F6",
-  },
-  modalCloseText: {
+  notificationsButtonTitle: {
     fontSize: 16,
     fontWeight: "600",
+    color: "#111827",
+    marginBottom: 4,
+  },
+  notificationsButtonSubtitle: {
+    fontSize: 13,
     color: "#6B7280",
-    textAlign: "center",
   },
   dangerZone: {
     marginTop: 40,

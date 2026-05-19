@@ -89,7 +89,7 @@ export default function ServicoDetalhesScreen() {
   function openWhatsApp() {
     if (!servico?.whatsapp) return;
     const cleaned = servico.whatsapp.replace(/\D/g, "");
-    const message = `Olá ${servico.nome}! Vi seu perfil no Easy Tennis e gostaria de agendar uma consulta.`;
+    const message = `Olá, ${servico.nome}! Vi seu perfil no +Tennis e gostaria de agendar uma consulta.`;
     const url = `https://wa.me/55${cleaned}?text=${encodeURIComponent(message)}`;
     Linking.openURL(url);
   }
@@ -134,7 +134,7 @@ export default function ServicoDetalhesScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* HEADER - Foto + Nome + Rating */}
+        {/* HEADER - Foto + Nome + Badge Premium */}
         <View style={styles.headerSection}>
           {servico.foto_url ? (
             <Image
@@ -148,25 +148,14 @@ export default function ServicoDetalhesScreen() {
             </View>
           )}
 
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Text style={styles.servicoName}>{servico.nome}</Text>
-            {planType === 'premium' && (
-              <View style={styles.premiumBadgeHeader}>
-                <Ionicons name="star" size={14} color="#FFD700" />
-                <Text style={styles.premiumBadgeHeaderText}>Premium</Text>
-              </View>
-            )}
-          </View>
+          <Text style={styles.servicoName}>{servico.nome}</Text>
 
-          {/* Rating */}
-          <View style={styles.ratingRow}>
-            <View style={styles.stars}>
-              {[1, 2, 3, 4, 5].map((star) => (
-                <Ionicons key={star} name="star" size={18} color="#FFA500" />
-              ))}
+          {planType === 'premium' && (
+            <View style={styles.premiumBadgeHeader}>
+              <Ionicons name="tennisball" size={13} color="#FFFFFF" />
+              <Text style={styles.premiumBadgeHeaderText}>Premium</Text>
             </View>
-            <Text style={styles.ratingText}>Novo</Text>
-          </View>
+          )}
         </View>
 
         {/* SOBRE O PROFISSIONAL */}
@@ -230,7 +219,7 @@ export default function ServicoDetalhesScreen() {
 
             {planType !== 'premium' && (
               <View style={styles.premiumBanner}>
-                <Ionicons name="lock-closed" size={16} color="#FFD700" />
+                <Ionicons name="lock-closed" size={16} color="#B8860B" />
                 <Text style={styles.premiumText}>
                   Contato disponível no plano Premium
                 </Text>
@@ -271,7 +260,7 @@ export default function ServicoDetalhesScreen() {
         <View style={{ height: 100 }} />
       </ScrollView>
 
-      {/* BOTÃO FIXO - AGENDAR AULA */}
+      {/* BOTÃO FIXO - FALAR COM PROFISSIONAL */}
       <View style={styles.bottomButton}>
         <TouchableOpacity 
           style={styles.agendarButton}
@@ -338,7 +327,7 @@ const styles = StyleSheet.create({
     fontSize: 24,
     fontWeight: "700",
     color: "#111827",
-    marginBottom: 8,
+    textAlign: "center",
   },
   especialidadesHeader: {
     alignItems: "center",
@@ -354,20 +343,6 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: "#6D4AFF",
   },
-  ratingRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  stars: {
-    flexDirection: "row",
-    gap: 2,
-  },
-  ratingText: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: "#111827",
-  },
 
   // SEÇÕES
   section: {
@@ -375,10 +350,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   sectionTitle: {
-    fontSize: 18,
+    fontSize: 16,
     fontWeight: "700",
-    color: "#111827",
+    color: "#374151",
     marginBottom: 12,
+    textTransform: "uppercase",
+    letterSpacing: 0.5,
   },
   card: {
     backgroundColor: "#FFFFFF",
@@ -511,14 +488,16 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     backgroundColor: "#6D4AFF",
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 20,
+    gap: 5,
+    marginTop: 10,
   },
   premiumBadgeHeaderText: {
-    color: "#FFD700",
-    fontSize: 11,
-    fontWeight: "bold",
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "700",
+    letterSpacing: 0.5,
   },
 });

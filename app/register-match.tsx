@@ -1,5 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import DatePickerModal from "../components/DatePickerModal";
+import { normalizeImageUrl } from "../lib/imageUtils";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import {
@@ -22,18 +23,66 @@ import { useAuth } from "../context/AuthContext";
 import { usePlano } from "../hooks/usePlano";
 import { supabase } from "../lib/supabase";
 import BottomTabBar from '@/components/BottomTabBar';
+import { aplicarFormulaEloDuplas } from "../lib/integracao-elo-duplas-amistosos";
 
 type Opponent = {
   id: string;
   name: string;
   username: string;
-  photo: string;
-  plano: "free" | "premium";
+  photo: string | null;
+  plano: string;
+  plan_type?: string;
+  elo_rating?: number | null;
 };
+
+function isPlanoAtivoPremium(plan_type: string | null | undefined): boolean {
+  if (!plan_type) return false;
+  const p = plan_type.toLowerCase();
+  return p === "premium" || p === "premium_anual" || p === "pro" || p === "elite";
+}
+
+const AVATARES_BUSCA = [
+  { icon: "tennisball", color: "#6D4AFF", bg: "#F5F0FF" },
+  { icon: "trophy", color: "#10B981", bg: "#ECFDF5" },
+  { icon: "star", color: "#EF4444", bg: "#FEF2F2" },
+  { icon: "heart", color: "#EC4899", bg: "#FDF2F8" },
+  { icon: "flash", color: "#3B82F6", bg: "#EFF6FF" },
+  { icon: "flame", color: "#F59E0B", bg: "#FFFBEB" },
+  { icon: "rocket", color: "#8B5CF6", bg: "#FAF5FF" },
+  { icon: "diamond", color: "#14B8A6", bg: "#F0FDFA" },
+  { icon: "shield-checkmark", color: "#06B6D4", bg: "#ECFEFF" },
+  { icon: "medal", color: "#F97316", bg: "#FFF7ED" },
+  { icon: "sparkles", color: "#A855F7", bg: "#FAF5FF" },
+  { icon: "planet", color: "#6366F1", bg: "#EEF2FF" },
+];
+
+function AvatarBusca({ photo, size = 48 }: { photo: string | null; nome?: string; size?: number }) {
+  if (photo && photo.startsWith("avatar_")) {
+    const index = parseInt(photo.replace("avatar_", ""));
+    const av = AVATARES_BUSCA[index];
+    if (av) {
+      return (
+        <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: av.bg, justifyContent: "center", alignItems: "center", marginRight: 12 }}>
+          <Ionicons name={av.icon as any} size={size * 0.5} color={av.color} />
+        </View>
+      );
+    }
+  }
+  if (photo && (photo.startsWith("http") || photo.includes("supabase"))) {
+    return <Image source={{ uri: photo }} style={{ width: size, height: size, borderRadius: size / 2, marginRight: 12 }} />;
+  }
+  // ── Avatar padrão: fundo roxo + ícone person branco ──
+  return (
+    <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: "#7D3CFF", justifyContent: "center", alignItems: "center", marginRight: 12 }}>
+      <Ionicons name="person" size={size * 0.55} color="rgba(255,255,255,0.9)" />
+    </View>
+  );
+}
 
 type GameFormat = "melhor_de_1" | "melhor_de_3" | "match_tiebreak";
 type MatchType = "amistoso" | "torneio" | "ranking";
 type CourtType = "saibro" | "rapida" | "grama";
+type MatchMode = "simples" | "duplas";
 
 const GAME_FORMATS = [
   { label: "Melhor de 1 set", value: "melhor_de_1" },
@@ -53,28 +102,40 @@ const COURT_TYPES = [
   { label: "Grama", value: "grama" },
 ];
 
+const MATCH_MODES = [
+  { label: "Simples", value: "simples" },
+  { label: "Duplas", value: "duplas" },
+];
+
 export default function RegisterMatchScreen() {
   const router = useRouter();
   const { user } = useAuth();
   const { canBeTaggedInMatch, isPremium } = usePlano();
 
+  const [matchMode, setMatchMode] = useState<MatchMode>("simples");
+
   const [selectedOpponent, setSelectedOpponent] = useState<Opponent | null>(null);
+  const [selectedPartner, setSelectedPartner] = useState<Opponent | null>(null);
+  const [selectedOpponent1, setSelectedOpponent1] = useState<Opponent | null>(null);
+  const [selectedOpponent2, setSelectedOpponent2] = useState<Opponent | null>(null);
+
   const [showOpponentModal, setShowOpponentModal] = useState(false);
+  const [showPartnerModal, setShowPartnerModal] = useState(false);
+  const [showOpponent1Modal, setShowOpponent1Modal] = useState(false);
+  const [showOpponent2Modal, setShowOpponent2Modal] = useState(false);
+  
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [opponents, setOpponents] = useState<Opponent[]>([]);
   const [loadingOpponents, setLoadingOpponents] = useState(false);
 
-  // Formato do jogo e tipo de partida
   const [gameFormat, setGameFormat] = useState<GameFormat>("melhor_de_3");
-  const matchType: MatchType = "amistoso"; // Sempre amistoso nesta tela
+  const matchType: MatchType = "amistoso";
   const [courtType, setCourtType] = useState<CourtType>("rapida");
 
-  // Data da partida
   const [matchDate, setMatchDate] = useState(new Date());
   const [showDateTimeModal, setShowDateTimeModal] = useState(false);
 
-  // Placar
   const [mySet1, setMySet1] = useState("");
   const [opponentSet1, setOpponentSet1] = useState("");
   const [mySet1Tiebreak, setMySet1Tiebreak] = useState("");
@@ -90,18 +151,18 @@ export default function RegisterMatchScreen() {
   const [myMatchTiebreak, setMyMatchTiebreak] = useState("");
   const [opponentMatchTiebreak, setOpponentMatchTiebreak] = useState("");
 
-  // Local e observações
   const [location, setLocation] = useState("");
   const [notes, setNotes] = useState("");
 
+  const anyModalOpen = showOpponentModal || showPartnerModal || showOpponent1Modal || showOpponent2Modal;
+
   useEffect(() => {
-    // Só busca se tiver texto digitado
-    if (showOpponentModal && searchQuery.trim().length >= 2) {
+    if (anyModalOpen && searchQuery.trim().length >= 2) {
       searchOpponents();
-    } else if (showOpponentModal && searchQuery.trim().length === 0) {
-      setOpponents([]); // Limpa lista se apagar busca
+    } else if (anyModalOpen && searchQuery.trim().length === 0) {
+      setOpponents([]);
     }
-  }, [searchQuery, showOpponentModal]);
+  }, [searchQuery, anyModalOpen]);
 
   async function searchOpponents() {
     if (!user?.id) return;
@@ -109,11 +170,17 @@ export default function RegisterMatchScreen() {
     setLoadingOpponents(true);
 
     try {
+      const excludeIds = [user.id];
+      if (selectedPartner) excludeIds.push(selectedPartner.id);
+      if (selectedOpponent) excludeIds.push(selectedOpponent.id);
+      if (selectedOpponent1) excludeIds.push(selectedOpponent1.id);
+      if (selectedOpponent2) excludeIds.push(selectedOpponent2.id);
+
       let query = supabase
         .from("profiles")
-        .select("id, name, username, plano")
-        .neq("id", user.id)
-        .or("tipo_conta.is.null,tipo_conta.neq.empresa") // Filtrar empresas
+        .select("id, name, username, plan_type, foto_url, elo_rating")
+        .not("id", "in", `(${excludeIds.join(",")})`)
+        .or("tipo_conta.is.null,tipo_conta.neq.empresa")
         .limit(20);
 
       if (searchQuery.trim()) {
@@ -132,8 +199,10 @@ export default function RegisterMatchScreen() {
         id: p.id,
         name: p.name || "Sem nome",
         username: p.username || "@usuario",
-        photo: `https://api.dicebear.com/7.x/avataaars/svg?seed=${p.name}`,
-        plano: p.plano || "free",
+        photo: normalizeImageUrl(p.foto_url),
+        plano: p.plan_type || "free",
+        plan_type: p.plan_type || "free",
+        elo_rating: p.elo_rating || null,
       }));
 
       setOpponents(formattedOpponents);
@@ -144,9 +213,27 @@ export default function RegisterMatchScreen() {
   }
 
   function handleSelectOpponent(opponent: Opponent) {
-    // Bloqueio de plano removido - qualquer jogador pode ser marcado
     setSelectedOpponent(opponent);
     setShowOpponentModal(false);
+    setSearchQuery("");
+  }
+
+  function handleSelectPartner(opponent: Opponent) {
+    setSelectedPartner(opponent);
+    setShowPartnerModal(false);
+    setSearchQuery("");
+  }
+
+  function handleSelectOpponent1(opponent: Opponent) {
+    setSelectedOpponent1(opponent);
+    setShowOpponent1Modal(false);
+    setSearchQuery("");
+  }
+
+  function handleSelectOpponent2(opponent: Opponent) {
+    setSelectedOpponent2(opponent);
+    setShowOpponent2Modal(false);
+    setSearchQuery("");
   }
 
   function formatDate(date: Date) {
@@ -157,99 +244,196 @@ export default function RegisterMatchScreen() {
   }
 
   async function saveMatch(winner: string, placar: string) {
-    if (!user?.id || !selectedOpponent) return;
+    if (!user?.id) return;
+
+    if (matchMode === "simples" && !selectedOpponent) {
+      Alert.alert("Erro", "Selecione um adversário");
+      return;
+    }
+
+    if (matchMode === "duplas") {
+      if (!selectedPartner) {
+        Alert.alert("Erro", "Selecione seu parceiro");
+        return;
+      }
+      if (!selectedOpponent1 || !selectedOpponent2) {
+        Alert.alert("Erro", "Selecione os 2 adversários");
+        return;
+      }
+    }
 
     try {
-      // Buscar nome do usuário atual
       const { data: currentUser } = await supabase
         .from("profiles")
         .select("name")
         .eq("id", user.id)
         .single();
 
-      // Salvar partida no banco como PENDING (aguardando confirmação)
-      const { data: matchData, error: matchError } = await supabase
+      const currentUserName = currentUser?.name || user.email || "Jogador";
+
+      let matchData: any = {
+        player1_id: user.id,
+        player1_name: currentUserName,
+        score: placar,
+        match_type: matchType,
+        game_format: gameFormat,
+        location: location,
+        match_date: matchDate.toISOString(),
+        status: "pending",
+        modalidade: matchMode,
+        resultado_lancado_por: user.id,
+        result_submitted_by: user.id,
+      };
+
+      if (matchMode === "simples") {
+        matchData.player2_id = selectedOpponent!.id;
+        matchData.player2_name = selectedOpponent!.name;
+        matchData.winner_id = winner === "Você" ? user.id : selectedOpponent!.id;
+        matchData.winner_name = winner === "Você" ? currentUserName : selectedOpponent!.name;
+      } else {
+        matchData.parceiro_id = selectedPartner!.id;
+        matchData.parceiro_nome = selectedPartner!.name;
+        matchData.player2_id = selectedOpponent1!.id;
+        matchData.player2_name = selectedOpponent1!.name;
+        matchData.jogador4_id = selectedOpponent2!.id;
+        matchData.jogador4_nome = selectedOpponent2!.name;
+        matchData.winner_id = winner === "Você" ? user.id : selectedOpponent1!.id;
+        matchData.winner_name = winner === "Você" ? currentUserName : selectedOpponent1!.name;
+      }
+
+      // ✅ SALVAR PARTIDA
+      const { data: savedMatch, error: matchError } = await supabase
         .from("matches")
-        .insert({
-          player1_id: user.id,
-          player1_name: currentUser?.name || user.email || "Jogador",
-          player2_id: selectedOpponent.id,
-          player2_name: selectedOpponent.name,
-          winner_id: winner === "Você" ? user.id : selectedOpponent.id,
-          winner_name: winner === "Você" ? (currentUser?.name || user.email || "Jogador") : selectedOpponent.name,
-          score: placar,
-          match_date: matchDate.toISOString(),
-          location: location,
-          notes: notes,
-          match_type: matchType,
-          tipo: matchType,
-          game_format: gameFormat,
-          status: "pending", // AGUARDANDO CONFIRMAÇÃO
-          resultado_lancado_por: user.id, // Quem lançou o resultado
-        })
+        .insert(matchData)
         .select()
         .single();
 
       if (matchError) {
+        console.error("Erro ao salvar partida:", matchError);
         Alert.alert("Erro", "Não foi possível salvar a partida.");
         return;
       }
 
-      // Criar notificação para o adversário confirmar
-      if (matchData && matchData.id) {
-        await supabase.from("notificacoes").insert({
-          user_id: selectedOpponent.id,
+      // ✅ CRIAR NOTIFICAÇÕES
+      const notifications = [];
+
+      if (matchMode === "simples") {
+        notifications.push({
+          user_id: selectedOpponent!.id,
           tipo: "partida_pendente",
           titulo: "Nova partida para confirmar! 🎾",
-          mensagem: `${currentUser?.name || user.email} registrou uma partida contra você. Confirme o resultado!`,
+          mensagem: `${currentUserName} registrou uma partida contra você. Confirme o resultado!`,
           data: { 
-            match_id: matchData.id,
+            match_id: savedMatch.id,
             score: placar,
-            winner: winner === "Você" ? (currentUser?.name || user.email || "Jogador") : selectedOpponent.name
+            winner: winner === "Você" ? currentUserName : selectedOpponent!.name
           },
         });
+      } else {
+        notifications.push(
+          {
+            user_id: selectedPartner!.id,
+            tipo: "partida_pendente",
+            titulo: "Nova partida de duplas! 🎾👥",
+            mensagem: `${currentUserName} registrou uma partida de duplas. Confirme o resultado!`,
+            data: { 
+              match_id: savedMatch.id,
+              score: placar,
+              winner: winner === "Você" ? `${currentUserName} e ${selectedPartner!.name}` : `${selectedOpponent1!.name} e ${selectedOpponent2!.name}`
+            },
+          },
+          {
+            user_id: selectedOpponent1!.id,
+            tipo: "partida_pendente",
+            titulo: "Nova partida de duplas! 🎾👥",
+            mensagem: `${currentUserName} registrou uma partida de duplas. Confirme o resultado!`,
+            data: { 
+              match_id: savedMatch.id,
+              score: placar,
+              winner: winner === "Você" ? `${currentUserName} e ${selectedPartner!.name}` : `${selectedOpponent1!.name} e ${selectedOpponent2!.name}`
+            },
+          },
+          {
+            user_id: selectedOpponent2!.id,
+            tipo: "partida_pendente",
+            titulo: "Nova partida de duplas! 🎾👥",
+            mensagem: `${currentUserName} registrou uma partida de duplas. Confirme o resultado!`,
+            data: { 
+              match_id: savedMatch.id,
+              score: placar,
+              winner: winner === "Você" ? `${currentUserName} e ${selectedPartner!.name}` : `${selectedOpponent1!.name} e ${selectedOpponent2!.name}`
+            },
+          }
+        );
       }
 
-      // Calcular XP baseado no tipo e plano
-      let xpVitoriaFree = 10; // Padrão: amistoso free
+      if (notifications.length > 0) {
+        await supabase.from("notificacoes").insert(notifications);
+      }
+
+      // ✅ CALCULAR XP
+      let xpVitoriaFree = 10;
       let xpDerrotaFree = 5;
       
       if (matchType === "ranking") {
         xpVitoriaFree = 20;
       } else if (matchType === "torneio") {
-        xpVitoriaFree = 35; // Torneio só premium acessa
+        xpVitoriaFree = 35;
       }
       
-      // Calcular valores premium (1.5x do free)
       const xpVitoriaPremium = Math.floor(xpVitoriaFree * 1.5);
       const xpDerrotaPremium = Math.floor(xpDerrotaFree * 1.5);
       
-      // Mensagem baseada no plano do usuário
       let xpMessage = "";
       
-      if (isPremium) {
-        xpMessage = `⚡ Após a confirmação, o XP será concedido automaticamente:\n\n⭐ +${xpVitoriaPremium} XP para o vencedor\n⭐ +${xpDerrotaPremium} XP para o perdedor\n\n💎 Bônus Premium ativo! (50% mais rápido)`;
+      if (matchMode === "duplas") {
+        if (isPremium) {
+          xpMessage = `⚡ Após a confirmação, o XP será concedido automaticamente:\n\n⭐ +${xpVitoriaPremium} XP para CADA vencedor (2 jogadores)\n⭐ +${xpDerrotaPremium} XP para CADA perdedor (2 jogadores)\n\n💎 Bônus Premium ativo! (50% mais rápido)\n\n👥 Em duplas, todos os 4 jogadores recebem XP!\n\n🎯 ELO Duplas: Atualizado automaticamente!`;
+        } else {
+          xpMessage = `💡 Após a confirmação, o XP será concedido automaticamente:\n\n⭐ +${xpVitoriaFree} XP para CADA vencedor (2 jogadores)\n⭐ +${xpDerrotaFree} XP para CADA perdedor (2 jogadores)\n\n💎 Premium ganharia +${xpVitoriaPremium} XP (50% mais rápido!)\n\n👥 Em duplas, todos os 4 jogadores recebem XP!\n\n🎯 ELO Duplas: Atualizado automaticamente!`;
+        }
       } else {
-        xpMessage = `💡 Após a confirmação, o XP será concedido automaticamente:\n\n⭐ +${xpVitoriaFree} XP para o vencedor\n⭐ +${xpDerrotaFree} XP para o perdedor\n\n💎 Premium ganharia +${xpVitoriaPremium} XP (50% mais rápido!)`;
+        if (isPremium) {
+          xpMessage = `⚡ Após a confirmação, o XP será concedido automaticamente:\n\n⭐ +${xpVitoriaPremium} XP para o vencedor\n⭐ +${xpDerrotaPremium} XP para o perdedor\n\n💎 Bônus Premium ativo! (50% mais rápido)`;
+        } else {
+          xpMessage = `💡 Após a confirmação, o XP será concedido automaticamente:\n\n⭐ +${xpVitoriaFree} XP para o vencedor\n⭐ +${xpDerrotaFree} XP para o perdedor\n\n💎 Premium ganharia +${xpVitoriaPremium} XP (50% mais rápido!)`;
+        }
       }
+
+      const modeText = matchMode === "simples" ? "Simples" : "Duplas";
 
       Alert.alert(
         "Partida Registrada!",
-        `Tipo: ${matchType.charAt(0).toUpperCase() + matchType.slice(1)}\nVencedor: ${winner}\nPlacar: ${placar}\n\n⏳ Aguardando confirmação do adversário.\n\n${xpMessage}`,
+        `Modalidade: ${modeText}\nTipo: ${matchType.charAt(0).toUpperCase() + matchType.slice(1)}\nVencedor: ${winner}\nPlacar: ${placar}\n\n⏳ Aguardando confirmação${matchMode === "duplas" ? " (qualquer jogador pode confirmar)" : ""}.\n\n${xpMessage}`,
         [{ text: "OK", onPress: () => router.back() }]
       );
     } catch (error) {
+      console.error("Erro ao registrar partida:", error);
       Alert.alert("Erro", "Não foi possível registrar a partida.");
     }
   }
 
   async function validateAndSubmit() {
-    if (!selectedOpponent) {
-      Alert.alert("Erro", "Selecione um adversário");
-      return;
+    if (matchMode === "simples") {
+      if (!selectedOpponent) {
+        Alert.alert("Erro", "Selecione um adversário");
+        return;
+      }
+    } else {
+      if (!selectedPartner) {
+        Alert.alert("Erro", "Selecione seu parceiro");
+        return;
+      }
+      if (!selectedOpponent1) {
+        Alert.alert("Erro", "Selecione o primeiro adversário");
+        return;
+      }
+      if (!selectedOpponent2) {
+        Alert.alert("Erro", "Selecione o segundo adversário");
+        return;
+      }
     }
 
-    // Validação por formato
     if (gameFormat === "melhor_de_1") {
       if (!mySet1 || !opponentSet1) {
         Alert.alert("Erro", "Preencha o placar do set");
@@ -280,7 +464,6 @@ export default function RegisterMatchScreen() {
       return;
     }
 
-    // Montar placar formatado
     let placarTexto = "";
 
     if (gameFormat === "melhor_de_1") {
@@ -314,341 +497,323 @@ export default function RegisterMatchScreen() {
       }
     }
 
-    // Determinar vencedor
-    let mySets = 0;
-    let opponentSets = 0;
+    const myScore = parseInt(mySet1 || "0") + parseInt(mySet2 || "0") + parseInt(mySet3 || "0");
+    const opponentScore = parseInt(opponentSet1 || "0") + parseInt(opponentSet2 || "0") + parseInt(opponentSet3 || "0");
 
-    if (gameFormat === "melhor_de_1") {
-        const winner = parseInt(mySet1) > parseInt(opponentSet1) ? "Você" : selectedOpponent.name;
-      await saveMatch(winner, placarTexto);
-      return;
+    let winner = "Você";
+    if (gameFormat === "match_tiebreak" && myMatchTiebreak && opponentMatchTiebreak) {
+      winner = parseInt(myMatchTiebreak) > parseInt(opponentMatchTiebreak) ? "Você" : "Adversário";
+    } else {
+      winner = myScore > opponentScore ? "Você" : "Adversário";
     }
 
-    if (gameFormat === "match_tiebreak") {
-      if (parseInt(mySet1) > parseInt(opponentSet1)) mySets++;
-      else opponentSets++;
-
-      if (parseInt(mySet2) > parseInt(opponentSet2)) mySets++;
-      else opponentSets++;
-
-      if (mySets === 1 && opponentSets === 1) {
-        // Match tiebreak decide
-        const winner =
-          parseInt(myMatchTiebreak) > parseInt(opponentMatchTiebreak)
-            ? "Você"
-            : selectedOpponent.name;
-        await saveMatch(winner, placarTexto);
-        return;
-      }
-    }
-
-    // Melhor de 3
-    if (parseInt(mySet1) > parseInt(opponentSet1)) mySets++;
-    else opponentSets++;
-
-    if (parseInt(mySet2) > parseInt(opponentSet2)) mySets++;
-    else opponentSets++;
-
-    if (mySet3 && opponentSet3) {
-      if (parseInt(mySet3) > parseInt(opponentSet3)) mySets++;
-      else opponentSets++;
-    }
-
-    const winner = mySets > opponentSets ? "Você" : selectedOpponent.name;
     await saveMatch(winner, placarTexto);
+  }
+
+  function renderPlayerCard(
+    title: string,
+    player: Opponent | null,
+    onPress: () => void,
+    icon: string = "person-add"
+  ) {
+    return (
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>{title}</Text>
+        <TouchableOpacity style={styles.opponentCard} onPress={onPress}>
+          {player ? (
+            <>
+              <AvatarBusca photo={player.photo} nome={player.name} size={48} />
+              <View style={styles.opponentInfo}>
+                <Text style={styles.opponentName}>{player.name}</Text>
+                <Text style={styles.opponentUsername}>{player.username}</Text>
+              {player.elo_rating ? <Text style={styles.opponentElo}>{player.elo_rating} pts</Text> : null}
+              </View>
+              {isPlanoAtivoPremium(player.plano || player.plan_type) && (
+                <View style={styles.premiumBadge}>
+                  <Ionicons name="tennisball" size={12} color="#FFF" />
+                  <Text style={styles.premiumText}>Premium</Text>
+                </View>
+              )}
+            </>
+          ) : (
+            <>
+              <Ionicons name={icon as any} size={24} color="#7D3CFF" />
+              <Text style={styles.opponentPlaceholder}>Selecionar</Text>
+            </>
+          )}
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  // ── Componente reutilizável para um set card com labels centralizados ──────
+  function renderSetCard(
+    label: string,
+    myValue: string,
+    setMyValue: (v: string) => void,
+    oppValue: string,
+    setOppValue: (v: string) => void,
+    myTiebreak?: string,
+    setMyTiebreak?: (v: string) => void,
+    oppTiebreak?: string,
+    setOppTiebreak?: (v: string) => void,
+    showTiebreak?: boolean
+  ) {
+    return (
+      <View style={styles.setCard}>
+        <Text style={styles.setLabel}>{label}</Text>
+
+        {/* Labels centralizados acima dos inputs — visíveis em qualquer tema */}
+        <View style={styles.scoreLabelsRow}>
+          <Text style={styles.scoreInputLabelCentered}>Você</Text>
+          <View style={styles.scoreSeparatorSpacer} />
+          <Text style={styles.scoreInputLabelCentered}>Adversário</Text>
+        </View>
+
+        <View style={styles.setInputs}>
+          <TextInput
+            style={styles.scoreInput}
+            placeholder="0"
+            placeholderTextColor="#9CA3AF"
+            keyboardType="numeric"
+            maxLength={2}
+            value={myValue}
+            onChangeText={setMyValue}
+          />
+          <Text style={styles.scoreSeparator}>-</Text>
+          <TextInput
+            style={styles.scoreInput}
+            placeholder="0"
+            placeholderTextColor="#9CA3AF"
+            keyboardType="numeric"
+            maxLength={2}
+            value={oppValue}
+            onChangeText={setOppValue}
+          />
+        </View>
+
+        {showTiebreak && setMyTiebreak && setOppTiebreak && (
+          <View style={styles.tiebreakInputs}>
+            <Text style={styles.tiebreakLabel}>Tiebreak:</Text>
+            <TextInput
+              style={styles.tiebreakInput}
+              placeholder="0"
+              placeholderTextColor="#9CA3AF"
+              keyboardType="numeric"
+              maxLength={2}
+              value={myTiebreak}
+              onChangeText={setMyTiebreak}
+            />
+            <Text style={styles.scoreSeparator}>-</Text>
+            <TextInput
+              style={styles.tiebreakInput}
+              placeholder="0"
+              placeholderTextColor="#9CA3AF"
+              keyboardType="numeric"
+              maxLength={2}
+              value={oppTiebreak}
+              onChangeText={setOppTiebreak}
+            />
+          </View>
+        )}
+      </View>
+    );
   }
 
   return (
     <View style={styles.container}>
-      <AppHeader title="Registrar Partida" subtitle="Informe o resultado" showBack />
+      <AppHeader title="Registrar Partida" showBack />
 
-      <ScrollView
-        style={styles.scrollView}
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* Adversário */}
+      <ScrollView style={styles.scrollView} contentContainerStyle={styles.scrollContent}>
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Adversário</Text>
-          <TouchableOpacity
-            style={styles.opponentCard}
-            onPress={() => setShowOpponentModal(true)}
-          >
-            {selectedOpponent ? (
-              <>
-                <Image
-                  source={{ uri: selectedOpponent.photo }}
-                  style={styles.opponentPhoto}
-                />
-                <View style={styles.opponentInfo}>
-                  <Text style={styles.opponentName}>{selectedOpponent.name}</Text>
-                  <Text style={styles.opponentUsername}>
-                    {selectedOpponent.username}
-                  </Text>
-                </View>
-                <Ionicons name="checkmark-circle" size={24} color="#7D3CFF" />
-              </>
-            ) : (
-              <>
-                <Ionicons name="person-add" size={24} color="#7D3CFF" />
-                <Text style={styles.opponentPlaceholder}>
-                  Selecionar adversário
-                </Text>
-              </>
-            )}
-          </TouchableOpacity>
-        </View>
-
-        {/* Tipo de Quadra */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Tipo de Quadra</Text>
+          <Text style={styles.sectionTitle}>Modalidade</Text>
           <Dropdown
-            style={styles.dropdown}
-            data={COURT_TYPES}
+            data={MATCH_MODES}
             labelField="label"
             valueField="value"
-            value={courtType}
-            onChange={(item) => setCourtType(item.value as CourtType)}
-            placeholder="Selecione o tipo de quadra"
+            value={matchMode}
+            onChange={(item) => {
+              setMatchMode(item.value as MatchMode);
+              setSelectedOpponent(null);
+              setSelectedPartner(null);
+              setSelectedOpponent1(null);
+              setSelectedOpponent2(null);
+            }}
+            style={styles.dropdown}
+            placeholderStyle={styles.dropdownPlaceholder}
+            selectedTextStyle={styles.dropdownSelectedText}
           />
         </View>
 
-        {/* Formato do Jogo */}
+        {matchMode === "simples" && renderPlayerCard(
+          "Adversário",
+          selectedOpponent,
+          () => setShowOpponentModal(true),
+          "person"
+        )}
+
+        {matchMode === "duplas" && (
+          <>
+            {renderPlayerCard(
+              "Parceiro",
+              selectedPartner,
+              () => setShowPartnerModal(true),
+              "people"
+            )}
+            {renderPlayerCard(
+              "Adversário 1",
+              selectedOpponent1,
+              () => setShowOpponent1Modal(true),
+              "person"
+            )}
+            {renderPlayerCard(
+              "Adversário 2",
+              selectedOpponent2,
+              () => setShowOpponent2Modal(true),
+              "person"
+            )}
+          </>
+        )}
+
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Formato do Jogo</Text>
           <Dropdown
-            style={styles.dropdown}
             data={GAME_FORMATS}
             labelField="label"
             valueField="value"
             value={gameFormat}
             onChange={(item) => setGameFormat(item.value as GameFormat)}
-            placeholder="Selecione o formato"
+            style={styles.dropdown}
+            placeholderStyle={styles.dropdownPlaceholder}
+            selectedTextStyle={styles.dropdownSelectedText}
           />
         </View>
 
-        {/* Data */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Tipo de Quadra</Text>
+          <Dropdown
+            data={COURT_TYPES}
+            labelField="label"
+            valueField="value"
+            value={courtType}
+            onChange={(item) => setCourtType(item.value as CourtType)}
+            style={styles.dropdown}
+            placeholderStyle={styles.dropdownPlaceholder}
+            selectedTextStyle={styles.dropdownSelectedText}
+          />
+        </View>
+
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Data da Partida</Text>
-          <TouchableOpacity
-            style={styles.dateButton}
-            onPress={() => setShowDateTimeModal(true)}
-          >
+          <TouchableOpacity style={styles.dateButton} onPress={() => setShowDateTimeModal(true)}>
             <Ionicons name="calendar" size={20} color="#7D3CFF" />
             <Text style={styles.dateButtonText}>{formatDate(matchDate)}</Text>
-            <Ionicons name="chevron-forward" size={16} color="#9CA3AF" />
           </TouchableOpacity>
         </View>
 
-        {/* Modal de Seleção de Data */}
         <DatePickerModal
           visible={showDateTimeModal}
-          onClose={() => setShowDateTimeModal(false)}
-          onConfirm={(date) => setMatchDate(date)}
           initialDate={matchDate}
-          minimumDate={new Date(2020, 0, 1)}
+          maximumDate={new Date()}
+          onConfirm={(date) => {
+            setMatchDate(date);
+            setShowDateTimeModal(false);
+          }}
+          onClose={() => setShowDateTimeModal(false)}
         />
 
-        {/* Placar */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Placar</Text>
 
-          {/* Set 1 (sempre presente) */}
-          <View style={styles.setCard}>
-            <Text style={styles.setLabel}>1º Set</Text>
-            <View style={styles.setInputs}>
-              <TextInput
-                style={styles.scoreInput}
-                placeholder="Você"
-                keyboardType="numeric"
-                maxLength={2}
-                value={mySet1}
-                onChangeText={setMySet1}
-              />
-              <Text style={styles.scoreSeparator}>-</Text>
-              <TextInput
-                style={styles.scoreInput}
-                placeholder="Adv"
-                keyboardType="numeric"
-                maxLength={2}
-                value={opponentSet1}
-                onChangeText={setOpponentSet1}
-              />
-            </View>
-            {/* Tiebreak Set 1 */}
-            {(mySet1 === "7" && opponentSet1 === "6") ||
-            (mySet1 === "6" && opponentSet1 === "7") ? (
-              <View style={styles.tiebreakInputs}>
-                <Text style={styles.tiebreakLabel}>Tiebreak:</Text>
-                <TextInput
-                  style={styles.tiebreakInput}
-                  placeholder="Você"
-                  keyboardType="numeric"
-                  maxLength={2}
-                  value={mySet1Tiebreak}
-                  onChangeText={setMySet1Tiebreak}
-                />
-                <Text style={styles.scoreSeparator}>-</Text>
-                <TextInput
-                  style={styles.tiebreakInput}
-                  placeholder="Adv"
-                  keyboardType="numeric"
-                  maxLength={2}
-                  value={opponentSet1Tiebreak}
-                  onChangeText={setOpponentSet1Tiebreak}
-                />
-              </View>
-            ) : null}
-          </View>
-
-          {/* Set 2 (melhor de 3 ou match tiebreak) */}
-          {(gameFormat === "melhor_de_3" || gameFormat === "match_tiebreak") && (
-            <View style={styles.setCard}>
-              <Text style={styles.setLabel}>2º Set</Text>
-              <View style={styles.setInputs}>
-                <TextInput
-                  style={styles.scoreInput}
-                  placeholder="Você"
-                  keyboardType="numeric"
-                  maxLength={2}
-                  value={mySet2}
-                  onChangeText={setMySet2}
-                />
-                <Text style={styles.scoreSeparator}>-</Text>
-                <TextInput
-                  style={styles.scoreInput}
-                  placeholder="Adv"
-                  keyboardType="numeric"
-                  maxLength={2}
-                  value={opponentSet2}
-                  onChangeText={setOpponentSet2}
-                />
-              </View>
-              {/* Tiebreak Set 2 */}
-              {(mySet2 === "7" && opponentSet2 === "6") ||
-              (mySet2 === "6" && opponentSet2 === "7") ? (
-                <View style={styles.tiebreakInputs}>
-                  <Text style={styles.tiebreakLabel}>Tiebreak:</Text>
-                  <TextInput
-                    style={styles.tiebreakInput}
-                    placeholder="Você"
-                    keyboardType="numeric"
-                    maxLength={2}
-                    value={mySet2Tiebreak}
-                    onChangeText={setMySet2Tiebreak}
-                  />
-                  <Text style={styles.scoreSeparator}>-</Text>
-                  <TextInput
-                    style={styles.tiebreakInput}
-                    placeholder="Adv"
-                    keyboardType="numeric"
-                    maxLength={2}
-                    value={opponentSet2Tiebreak}
-                    onChangeText={setOpponentSet2Tiebreak}
-                  />
-                </View>
-              ) : null}
-            </View>
+          {renderSetCard(
+            "1º Set",
+            mySet1, setMySet1,
+            opponentSet1, setOpponentSet1,
+            mySet1Tiebreak, setMySet1Tiebreak,
+            opponentSet1Tiebreak, setOpponentSet1Tiebreak,
+            (mySet1 === "7" && opponentSet1 === "6") || (mySet1 === "6" && opponentSet1 === "7")
           )}
 
-          {/* Set 3 ou Match Tiebreak */}
-          {gameFormat === "melhor_de_3" && (
-            <View style={styles.setCard}>
-              <Text style={styles.setLabel}>3º Set (opcional)</Text>
-              <View style={styles.setInputs}>
-                <TextInput
-                  style={styles.scoreInput}
-                  placeholder="Você"
-                  keyboardType="numeric"
-                  maxLength={2}
-                  value={mySet3}
-                  onChangeText={setMySet3}
-                />
-                <Text style={styles.scoreSeparator}>-</Text>
-                <TextInput
-                  style={styles.scoreInput}
-                  placeholder="Adv"
-                  keyboardType="numeric"
-                  maxLength={2}
-                  value={opponentSet3}
-                  onChangeText={setOpponentSet3}
-                />
-              </View>
-            </View>
-          )}
+          {(gameFormat === "melhor_de_3" || gameFormat === "match_tiebreak") &&
+            renderSetCard(
+              "2º Set",
+              mySet2, setMySet2,
+              opponentSet2, setOpponentSet2,
+              mySet2Tiebreak, setMySet2Tiebreak,
+              opponentSet2Tiebreak, setOpponentSet2Tiebreak,
+              (mySet2 === "7" && opponentSet2 === "6") || (mySet2 === "6" && opponentSet2 === "7")
+            )
+          }
 
-          {gameFormat === "match_tiebreak" && (
-            <View style={styles.setCard}>
-              <Text style={styles.setLabel}>Match Tiebreak (até 10 pontos)</Text>
-              <View style={styles.setInputs}>
-                <TextInput
-                  style={styles.scoreInput}
-                  placeholder="Você"
-                  keyboardType="numeric"
-                  maxLength={2}
-                  value={myMatchTiebreak}
-                  onChangeText={setMyMatchTiebreak}
-                />
-                <Text style={styles.scoreSeparator}>-</Text>
-                <TextInput
-                  style={styles.scoreInput}
-                  placeholder="Adv"
-                  keyboardType="numeric"
-                  maxLength={2}
-                  value={opponentMatchTiebreak}
-                  onChangeText={setOpponentMatchTiebreak}
-                />
-              </View>
-            </View>
-          )}
+          {gameFormat === "melhor_de_3" &&
+            renderSetCard(
+              "3º Set (opcional)",
+              mySet3, setMySet3,
+              opponentSet3, setOpponentSet3
+            )
+          }
+
+          {gameFormat === "match_tiebreak" &&
+            renderSetCard(
+              "Match Tiebreak (até 10 pontos)",
+              myMatchTiebreak, setMyMatchTiebreak,
+              opponentMatchTiebreak, setOpponentMatchTiebreak
+            )
+          }
         </View>
 
-        {/* Local */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Local</Text>
           <TextInput
             style={styles.input}
             placeholder="Ex: Clube Paineiras"
+            placeholderTextColor="#9CA3AF"
             value={location}
             onChangeText={setLocation}
           />
         </View>
 
-        {/* Observações */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Observações (opcional)</Text>
-          <TextInput
-            style={[styles.input, styles.textArea]}
-            placeholder="Adicione observações sobre a partida"
-            value={notes}
-            onChangeText={setNotes}
-            multiline
-            numberOfLines={4}
-            textAlignVertical="top"
-          />
-        </View>
-
-        {/* Botão Registrar */}
         <TouchableOpacity style={styles.submitButton} onPress={validateAndSubmit}>
           <Ionicons name="checkmark-circle" size={24} color="#FFF" />
           <Text style={styles.submitButtonText}>Registrar Partida</Text>
         </TouchableOpacity>
       </ScrollView>
 
-      {/* Modal de Seleção de Adversário */}
+      {/* ── Modal de busca de jogadores ── */}
       <Modal
-        visible={showOpponentModal}
+        visible={anyModalOpen}
         animationType="slide"
         transparent={false}
-        onRequestClose={() => setShowOpponentModal(false)}
+        onRequestClose={() => {
+          setShowOpponentModal(false);
+          setShowPartnerModal(false);
+          setShowOpponent1Modal(false);
+          setShowOpponent2Modal(false);
+          setSearchQuery("");
+        }}
       >
         <View style={styles.modalContainer}>
+          {/* Header com safe area, xizinho roxo e título roxo centralizado */}
           <View style={styles.modalHeader}>
-            <TouchableOpacity onPress={() => setShowOpponentModal(false)}>
-              <Ionicons name="close" size={28} color="#6D4AFF" />
+            <TouchableOpacity
+              style={styles.modalCloseButton}
+              onPress={() => {
+                setShowOpponentModal(false);
+                setShowPartnerModal(false);
+                setShowOpponent1Modal(false);
+                setShowOpponent2Modal(false);
+                setSearchQuery("");
+              }}
+            >
+              <Ionicons name="close" size={26} color="#7D3CFF" />
             </TouchableOpacity>
-            <Text style={styles.modalTitle}>Selecionar Adversário</Text>
-            <View style={{ width: 28 }} />
+            <Text style={styles.modalTitle}>
+              {showPartnerModal ? "Selecionar Parceiro" :
+               showOpponent1Modal ? "Selecionar Adversário 1" :
+               showOpponent2Modal ? "Selecionar Adversário 2" :
+               "Selecionar Adversário"}
+            </Text>
+            <View style={{ width: 44 }} />
           </View>
 
           <View style={styles.searchContainer}>
@@ -656,6 +821,7 @@ export default function RegisterMatchScreen() {
             <TextInput
               style={styles.searchInput}
               placeholder="Buscar por nome ou @username"
+              placeholderTextColor="#9CA3AF"
               value={searchQuery}
               onChangeText={setSearchQuery}
               autoCapitalize="none"
@@ -664,7 +830,7 @@ export default function RegisterMatchScreen() {
 
           {loadingOpponents ? (
             <View style={styles.loadingContainer}>
-              <Text>Buscando jogadores...</Text>
+              <Text style={styles.loadingText}>Buscando jogadores...</Text>
             </View>
           ) : opponents.length === 0 ? (
             <View style={styles.emptyContainer}>
@@ -682,16 +848,21 @@ export default function RegisterMatchScreen() {
               renderItem={({ item }) => (
                 <TouchableOpacity
                   style={styles.opponentItem}
-                  onPress={() => handleSelectOpponent(item)}
+                  onPress={() => {
+                    if (showOpponentModal) handleSelectOpponent(item);
+                    else if (showPartnerModal) handleSelectPartner(item);
+                    else if (showOpponent1Modal) handleSelectOpponent1(item);
+                    else if (showOpponent2Modal) handleSelectOpponent2(item);
+                  }}
                 >
-                  <Image source={{ uri: item.photo }} style={styles.opponentItemPhoto} />
+                  <AvatarBusca photo={item.photo} nome={item.name} size={48} />
                   <View style={styles.opponentItemInfo}>
                     <Text style={styles.opponentItemName}>{item.name}</Text>
                     <Text style={styles.opponentItemUsername}>{item.username}</Text>
                   </View>
-                  {item.plano === "premium" && (
+                  {isPlanoAtivoPremium(item.plano || item.plan_type) && (
                     <View style={styles.premiumBadge}>
-                      <Ionicons name="star" size={12} color="#FFD700" />
+                      <Ionicons name="tennisball" size={12} color="#FFF" />
                       <Text style={styles.premiumText}>Premium</Text>
                     </View>
                   )}
@@ -703,7 +874,6 @@ export default function RegisterMatchScreen() {
         </View>
       </Modal>
 
-      {/* Modal de Upgrade */}
       <UpgradeModal
         visible={showUpgradeModal}
         onClose={() => setShowUpgradeModal(false)}
@@ -718,24 +888,6 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: "#FFF",
-  },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 20,
-    paddingTop: Platform.OS === "ios" ? 60 : 20,
-    paddingBottom: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: "#F0F0F0",
-  },
-  backButton: {
-    padding: 8,
-  },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: "700",
-    color: "#333",
   },
   scrollView: {
     flex: 1,
@@ -786,6 +938,30 @@ const styles = StyleSheet.create({
     color: "#7D3CFF",
     marginLeft: 12,
   },
+  premiumBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#6D4AFF",
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: 8,
+    gap: 3,
+  },
+  premiumText: {
+    fontSize: 10,
+    color: "#FFF",
+    fontWeight: "700",
+  },
+  opponentItemElo: {
+    fontSize: 12,
+    color: "#9CA3AF",
+    marginTop: 1,
+  },
+  opponentElo: {
+    fontSize: 12,
+    color: "#9CA3AF",
+    marginTop: 1,
+  },
   dropdown: {
     backgroundColor: "#F8F9FA",
     borderRadius: 12,
@@ -801,10 +977,6 @@ const styles = StyleSheet.create({
   dropdownSelectedText: {
     fontSize: 16,
     color: "#333",
-  },
-  dropdownIcon: {
-    width: 20,
-    height: 20,
   },
   dateButton: {
     flexDirection: "row",
@@ -830,62 +1002,86 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "600",
     color: "#666",
-    marginBottom: 12,
+    marginBottom: 8,
   },
+  // ── Labels centralizados acima dos inputs ──────────────────────────────────
+  scoreLabelsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 6,
+    gap: 12,            // mesmo gap dos setInputs
+  },
+  scoreInputLabelCentered: {
+    width: 90,          // mesma largura do scoreInput
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#1F2937",   // escuro fixo — legível em qualquer tema
+    textAlign: "center",
+  },
+  scoreSeparatorSpacer: {
+    width: 36,          // mesma largura do scoreSeparator
+    textAlign: "center",
+  },
+  // ─────────────────────────────────────────────────────────────────────────────
   setInputs: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
+    gap: 12,
   },
   scoreInput: {
     backgroundColor: "#FFF",
-    width: 80,
-    height: 56,
-    borderRadius: 12,
-    borderWidth: 2,
-    borderColor: "#7D3CFF",
-    fontSize: 24,
-    fontWeight: "700",
+    borderWidth: 1,
+    borderColor: "#E0E0E0",
+    borderRadius: 8,
+    width: 90,
+    height: 54,
     textAlign: "center",
-    color: "#333",
+    textAlignVertical: "center",
+    paddingVertical: 0,
+    fontSize: 20,
+    fontWeight: "700",
+    color: "#1F2937",
+    includeFontPadding: false,
   },
   scoreSeparator: {
     fontSize: 24,
     fontWeight: "700",
     color: "#999",
-    marginHorizontal: 16,
+    width: 36,
+    textAlign: "center",
   },
   tiebreakInputs: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     marginTop: 12,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: "#E0E0E0",
+    gap: 8,
   },
   tiebreakLabel: {
     fontSize: 14,
     color: "#666",
-    marginRight: 8,
   },
   tiebreakInput: {
     backgroundColor: "#FFF",
-    width: 60,
-    height: 40,
-    borderRadius: 8,
     borderWidth: 1,
-    borderColor: "#7D3CFF",
-    fontSize: 18,
-    fontWeight: "600",
+    borderColor: "#E0E0E0",
+    borderRadius: 8,
+    width: 50,
+    height: 40,
     textAlign: "center",
-    color: "#333",
+    fontSize: 16,
+    fontWeight: "600",
+    color: "#1F2937",
   },
   input: {
     backgroundColor: "#F8F9FA",
-    padding: 14,
     borderRadius: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
     fontSize: 16,
+    color: "#333",
     borderWidth: 1,
     borderColor: "#E0E0E0",
   },
@@ -898,16 +1094,18 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "#7D3CFF",
-    padding: 16,
+    paddingVertical: 16,
     borderRadius: 12,
-    marginTop: 20,
     gap: 8,
+    marginTop: 8,
   },
   submitButtonText: {
-    color: "#FFF",
     fontSize: 18,
     fontWeight: "700",
+    color: "#FFF",
   },
+
+  // ── Modal ──────────────────────────────────────────────────────────────────
   modalContainer: {
     flex: 1,
     backgroundColor: "#FFF",
@@ -916,27 +1114,35 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 20,
-    paddingTop: Platform.OS === "ios" ? 60 : 20,
+    paddingHorizontal: 8,
+    paddingTop: Platform.OS === "ios" ? 60 : 40,  // desce do safe area
     paddingBottom: 16,
-    backgroundColor: "#FFF",
     borderBottomWidth: 1,
-    borderBottomColor: "#E5E7EB",
+    borderBottomColor: "#F0F0F0",
+  },
+  modalCloseButton: {
+    width: 44,
+    height: 44,
+    justifyContent: "center",
+    alignItems: "center",
   },
   modalTitle: {
     fontSize: 18,
     fontWeight: "700",
-    color: "#6D4AFF",
+    color: "#7D3CFF",   // título roxo centralizado
+    flex: 1,
+    textAlign: "center",
   },
   searchContainer: {
     flexDirection: "row",
     alignItems: "center",
     backgroundColor: "#F8F9FA",
-    margin: 20,
+    marginHorizontal: 20,
+    marginVertical: 16,
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderRadius: 12,
-    gap: 8,
+    gap: 10,
   },
   searchInput: {
     flex: 1,
@@ -947,6 +1153,10 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
+  },
+  loadingText: {
+    fontSize: 14,
+    color: "#666",
   },
   emptyContainer: {
     flex: 1,
@@ -962,13 +1172,15 @@ const styles = StyleSheet.create({
   },
   opponentList: {
     paddingHorizontal: 20,
+    paddingBottom: 20,
   },
   opponentItem: {
     flexDirection: "row",
     alignItems: "center",
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: "#F0F0F0",
+    padding: 16,
+    backgroundColor: "#F8F9FA",
+    borderRadius: 12,
+    marginBottom: 12,
   },
   opponentItemPhoto: {
     width: 48,
@@ -988,24 +1200,5 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: "#666",
     marginTop: 2,
-  },
-  nameRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  premiumBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: "#6D4AFF",
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 12,
-  },
-  premiumText: {
-    fontSize: 10,
-    fontWeight: "700",
-    color: "#FFD700",
   },
 });

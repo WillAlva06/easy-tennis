@@ -1,4 +1,3 @@
-import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { useState } from "react";
 import {
@@ -7,25 +6,28 @@ import {
   Text,
   TouchableOpacity,
   View,
+  Image,
 } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 
 export default function WelcomeScreen() {
   const [loading, setLoading] = useState(false);
 
   function handleContinue() {
-    // Vai para completar perfil
     router.replace("/auth/complete-profile");
   }
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      {/* Ícone de tênis roxo */}
-      <View style={styles.iconContainer}>
-        <Ionicons name="tennisball-outline" size={80} color="#6D4AFF" />
-      </View>
+      {/* Logo +Tennis Oficial */}
+      <Image
+        source={require("../../assets/logo.png")}
+        style={styles.logo}
+        resizeMode="contain"
+      />
 
       {/* Título */}
-      <Text style={styles.title}>Bem-vindo ao Easy Tennis!</Text>
+      <Text style={styles.title}>Bem-vindo ao +Tennis!</Text>
 
       {/* Subtítulo */}
       <Text style={styles.subtitle}>
@@ -72,12 +74,12 @@ export default function WelcomeScreen() {
 
         <View style={styles.benefitItem}>
           <View style={styles.iconCircle}>
-            <Ionicons name="storefront" size={28} color="#FF6B6B" />
+            <Ionicons name="stats-chart" size={28} color="#FF6B6B" />
           </View>
           <View style={styles.benefitTextContainer}>
-            <Text style={styles.benefitTitle}>Descontos em Lojas</Text>
+            <Text style={styles.benefitTitle}>Acompanhe seu Progresso</Text>
             <Text style={styles.benefitSubtitle}>
-              Parceiros oficiais com benefícios
+              Sistema de ranking ELO personalizado
             </Text>
           </View>
         </View>
@@ -94,11 +96,6 @@ export default function WelcomeScreen() {
         </Text>
         <Ionicons name="arrow-forward" size={20} color="#FFF" style={styles.buttonIcon} />
       </TouchableOpacity>
-
-      {/* Plano Free */}
-      <Text style={styles.planText}>
-        Você está no plano <Text style={styles.planHighlight}>Free</Text>
-      </Text>
     </ScrollView>
   );
 }
@@ -114,14 +111,10 @@ const styles = StyleSheet.create({
     paddingBottom: 40,
     alignItems: "center",
   },
-  iconContainer: {
-    width: 140,
-    height: 140,
-    borderRadius: 70,
-    backgroundColor: "#F0EBFF",
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 32,
+  logo: {
+    width: 280,
+    height: 160,
+    marginBottom: 10,
   },
   title: {
     fontSize: 32,
@@ -187,14 +180,5 @@ const styles = StyleSheet.create({
   },
   buttonIcon: {
     marginLeft: 4,
-  },
-  planText: {
-    fontSize: 15,
-    color: "#666",
-    textAlign: "center",
-  },
-  planHighlight: {
-    color: "#6D4AFF",
-    fontWeight: "700",
   },
 });

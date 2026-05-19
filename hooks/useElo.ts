@@ -1,12 +1,14 @@
 // hooks/useElo.ts
 // Hook para gerenciar o sistema ELO
 // ✅ CORRIGIDO: Busca ELO da tabela elo_history ao invés de profiles
+// ✅ NOVO: Adicionado suporte para elo_duplas
 
 import { useState, useEffect } from "react";
 import { supabase } from "@/lib/supabase";
 
 export interface EloData {
   elo_rating: number;
+  elo_duplas: number; // ✅ NOVO
   total_partidas: number;
   vitorias: number;
   derrotas: number;
@@ -73,6 +75,18 @@ export function useElo(userId: string | undefined) {
         }
       }
 
+      // ✅ NOVO: Buscar ELO Duplas do perfil
+      let currentEloDuplas = 1200; // ELO duplas padrão
+      const { data: profileData } = await supabase
+        .from("profiles")
+        .select("elo_duplas")
+        .eq("id", userId)
+        .single();
+      
+      if (profileData?.elo_duplas) {
+        currentEloDuplas = profileData.elo_duplas;
+      }
+
       // Buscar estatísticas de partidas
       const { data: matchesData, error: matchesError } = await supabase
         .from("matches")
@@ -95,6 +109,7 @@ export function useElo(userId: string | undefined) {
 
       setEloData({
         elo_rating: currentElo, // ✅ Usando ELO da elo_history
+        elo_duplas: currentEloDuplas, // ✅ NOVO: ELO duplas
         total_partidas: totalPartidas,
         vitorias,
         derrotas,

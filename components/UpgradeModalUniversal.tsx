@@ -144,7 +144,7 @@ export default function UpgradeModalUniversal({
   const [selectedPeriod, setSelectedPeriod] = useState<PlanPeriod>("monthly");
   const [detectedUserType, setDetectedUserType] = useState<UserType>("jogador");
   const { createPayment, openPayment, loading, error } = usePayment();
-  const { reload: reloadPlano } = usePlano();
+  const { refreshPlano: reloadPlano } = usePlano();
   const { user } = useAuth();
 
   const appState = useRef<AppStateStatus>(AppState.currentState);
@@ -225,12 +225,22 @@ export default function UpgradeModalUniversal({
       setProcessingPayment(true);
 
       const amount = selectedPeriod === "monthly" ? monthlyPrice : yearlyPrice;
-      const planType =
-        selectedPeriod === "monthly"
-          ? detectedUserType
-          : (`${detectedUserType}_anual` as any);
+      // Mapear tipo de usuário para tipo de plano
+      // Para jogadores, o plano se chama "premium", não "jogador"
+      const planTypeMap: Record<UserType, string> = {
+        jogador: "premium",
+        loja: "loja",
+        academia: "academia",
+        professor: "professor",
+        servico: "servico"
+      };
 
-      const result = await createPayment({ planType, amount });
+      const basePlanType = planTypeMap[detectedUserType];
+      const planType = selectedPeriod === "monthly" 
+        ? basePlanType 
+        : `${basePlanType}_anual`;
+
+      const result = await createPayment({ planType: planType as any, amount });
 
       if (result?.init_point) {
         paymentInProgress.current = true;

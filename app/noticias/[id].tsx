@@ -2,17 +2,16 @@ import { Ionicons } from "@expo/vector-icons";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import {
-    ActivityIndicator,
-    Image,
-    Linking,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  Image,
+  Linking,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from "react-native";
 import { supabase } from "../../lib/supabase";
-import BottomTabBar from '@/components/BottomTabBar';
 
 interface Noticia {
   id: string;
@@ -23,6 +22,8 @@ interface Noticia {
   autor: string | null;
   fonte: string | null;
   fonte_url: string | null;
+  url_original: string | null;
+  categoria: string | null;
   data_publicacao: string;
 }
 
@@ -44,11 +45,13 @@ export default function NoticiaDetalhesScreen() {
         .single();
 
       if (error) {
+        console.error("Erro ao carregar notícia:", error);
         return;
       }
 
       setNoticia(data);
     } catch (error) {
+      console.error("Erro ao carregar notícia:", error);
     } finally {
       setLoading(false);
     }
@@ -65,15 +68,26 @@ export default function NoticiaDetalhesScreen() {
     });
   }
 
+  function getCategoriaColor(categoria: string | null): string {
+    switch (categoria) {
+      case "ATP":
+        return "#0B7C98";
+      case "WTA":
+        return "#880E70";
+      case "ITF":
+        return "#FF6B35";
+      default:
+        return "#6D4AFF";
+    }
+  }
+
   async function abrirNoticiaCompleta() {
-    if (noticia?.fonte_url) {
-      try {
-        const supported = await Linking.canOpenURL(noticia.fonte_url);
-        if (supported) {
-          await Linking.openURL(noticia.fonte_url);
-        } else {
-        }
-      } catch (error) {
+    if (noticia?.url_original) {
+      const supported = await Linking.canOpenURL(noticia.url_original);
+      if (supported) {
+        await Linking.openURL(noticia.url_original);
+      } else {
+        console.error("Não foi possível abrir a URL:", noticia.url_original);
       }
     }
   }
@@ -82,8 +96,11 @@ export default function NoticiaDetalhesScreen() {
     return (
       <View style={styles.container}>
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-            <Ionicons name="arrow-back" size={24} color="#FFF" />
+          <TouchableOpacity
+            style={styles.backButton}
+            onPress={() => router.back()}
+          >
+            <Ionicons name="arrow-back" size={24} color="#1A1A1A" />
           </TouchableOpacity>
         </View>
         <View style={styles.loadingContainer}>
@@ -97,11 +114,15 @@ export default function NoticiaDetalhesScreen() {
     return (
       <View style={styles.container}>
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-            <Ionicons name="arrow-back" size={24} color="#FFF" />
+          <TouchableOpacity
+            style={styles.backButton}
+            onPress={() => router.back()}
+          >
+            <Ionicons name="arrow-back" size={24} color="#1A1A1A" />
           </TouchableOpacity>
         </View>
         <View style={styles.emptyContainer}>
+          <Ionicons name="alert-circle-outline" size={64} color="#CCC" />
           <Text style={styles.emptyText}>Notícia não encontrada</Text>
         </View>
       </View>
@@ -110,59 +131,77 @@ export default function NoticiaDetalhesScreen() {
 
   return (
     <View style={styles.container}>
-      {noticia.imagem_url && (
-        <Image source={{ uri: noticia.imagem_url }} style={styles.imagemCapa} />
-      )}
-
+      {/* Header com botão voltar */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color="#FFF" />
+        <TouchableOpacity
+          style={styles.backButton}
+          onPress={() => router.back()}
+        >
+          <Ionicons name="arrow-back" size={24} color="#1A1A1A" />
         </TouchableOpacity>
       </View>
 
-      <ScrollView style={styles.content}>
-        <Text style={styles.titulo}>{noticia.titulo}</Text>
-
-        <View style={styles.metaContainer}>
-          {noticia.autor && (
-            <View style={styles.metaItem}>
-              <Ionicons name="person-outline" size={16} color="#999" />
-              <Text style={styles.metaText}>{noticia.autor}</Text>
-            </View>
-          )}
-
-          {noticia.fonte && (
-            <View style={styles.metaItem}>
-              <Ionicons name="newspaper-outline" size={16} color="#999" />
-              <Text style={styles.metaText}>{noticia.fonte}</Text>
-            </View>
-          )}
-
-          <View style={styles.metaItem}>
-            <Ionicons name="time-outline" size={16} color="#999" />
-            <Text style={styles.metaText}>
-              {formatarData(noticia.data_publicacao)}
-            </Text>
-          </View>
-        </View>
-
-        <Text style={styles.conteudo}>{noticia.conteudo}</Text>
-
-        {/* Botão para abrir notícia completa */}
-        {noticia.fonte_url && (
-          <TouchableOpacity
-            style={styles.lerMaisButton}
-            onPress={abrirNoticiaCompleta}
-          >
-            <Ionicons name="open-outline" size={20} color="#FFF" />
-            <Text style={styles.lerMaisButtonText}>Ler Notícia Completa</Text>
-            <Ionicons name="chevron-forward" size={20} color="#FFF" />
-          </TouchableOpacity>
+      <ScrollView style={styles.scrollView}>
+        {/* Imagem */}
+        {noticia.imagem_url && (
+          <Image source={{ uri: noticia.imagem_url }} style={styles.image} />
         )}
 
-        <View style={{ height: 40 }} />
+        <View style={styles.content}>
+          {/* Badge de Categoria */}
+          {noticia.categoria && noticia.categoria !== "Geral" && (
+            <View
+              style={[
+                styles.categoriaBadge,
+                { backgroundColor: getCategoriaColor(noticia.categoria) },
+              ]}
+            >
+              <Text style={styles.categoriaText}>{noticia.categoria}</Text>
+            </View>
+          )}
+
+          {/* Título */}
+          <Text style={styles.titulo}>{noticia.titulo}</Text>
+
+          {/* Meta informações */}
+          <View style={styles.metaContainer}>
+            {noticia.autor && (
+              <View style={styles.metaItem}>
+                <Ionicons name="person-outline" size={16} color="#999" />
+                <Text style={styles.metaText}>{noticia.autor}</Text>
+              </View>
+            )}
+
+            {noticia.fonte && (
+              <View style={styles.metaItem}>
+                <Ionicons name="newspaper-outline" size={16} color="#999" />
+                <Text style={styles.metaText}>{noticia.fonte}</Text>
+              </View>
+            )}
+
+            <View style={styles.metaItem}>
+              <Ionicons name="time-outline" size={16} color="#999" />
+              <Text style={styles.metaText}>
+                {formatarData(noticia.data_publicacao)}
+              </Text>
+            </View>
+          </View>
+
+          {/* Conteúdo */}
+          <Text style={styles.conteudo}>{noticia.conteudo}</Text>
+
+          {/* Botão para ler notícia completa */}
+          {noticia.url_original && (
+            <TouchableOpacity
+              style={styles.lerCompletaButton}
+              onPress={abrirNoticiaCompleta}
+            >
+              <Ionicons name="open-outline" size={20} color="#FFF" />
+              <Text style={styles.lerCompletaText}>Ler notícia completa</Text>
+            </TouchableOpacity>
+          )}
+        </View>
       </ScrollView>
-      <BottomTabBar />
     </View>
   );
 }
@@ -172,31 +211,65 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: "#FFF",
   },
-  imagemCapa: {
-    width: "100%",
-    height: 250,
-    backgroundColor: "#F0F0F0",
-  },
   header: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    paddingTop: 50,
+    flexDirection: "row",
+    alignItems: "center",
     paddingHorizontal: 16,
-    zIndex: 10,
+    paddingVertical: 12,
+    paddingTop: 50,
+    backgroundColor: "#FFF",
+    borderBottomWidth: 1,
+    borderBottomColor: "#E0E0E0",
   },
   backButton: {
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: "rgba(0, 0, 0, 0.5)",
+    backgroundColor: "#F5F5F5",
     justifyContent: "center",
     alignItems: "center",
   },
-  content: {
+  loadingContainer: {
     flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  emptyContainer: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    paddingHorizontal: 32,
+  },
+  emptyText: {
+    fontSize: 16,
+    color: "#999",
+    marginTop: 16,
+    fontWeight: "600",
+    textAlign: "center",
+  },
+  scrollView: {
+    flex: 1,
+  },
+  image: {
+    width: "100%",
+    height: 250,
+    backgroundColor: "#F0F0F0",
+  },
+  content: {
     padding: 20,
+  },
+  categoriaBadge: {
+    alignSelf: "flex-start",
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
+    marginBottom: 12,
+  },
+  categoriaText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#FFF",
+    textTransform: "uppercase",
   },
   titulo: {
     fontSize: 24,
@@ -208,11 +281,11 @@ const styles = StyleSheet.create({
   metaContainer: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 12,
-    marginBottom: 20,
-    paddingBottom: 20,
+    gap: 16,
+    marginBottom: 24,
+    paddingBottom: 16,
     borderBottomWidth: 1,
-    borderBottomColor: "#E5E5E5",
+    borderBottomColor: "#E0E0E0",
   },
   metaItem: {
     flexDirection: "row",
@@ -220,7 +293,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   metaText: {
-    fontSize: 14,
+    fontSize: 13,
     color: "#999",
   },
   conteudo: {
@@ -229,7 +302,7 @@ const styles = StyleSheet.create({
     lineHeight: 26,
     marginBottom: 24,
   },
-  lerMaisButton: {
+  lerCompletaButton: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
@@ -238,30 +311,12 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
     paddingHorizontal: 24,
     borderRadius: 12,
-    marginVertical: 20,
-    elevation: 3,
-    shadowColor: "#6D4AFF",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
+    marginTop: 8,
+    marginBottom: 32,
   },
-  lerMaisButtonText: {
+  lerCompletaText: {
     fontSize: 16,
     fontWeight: "700",
     color: "#FFF",
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  emptyContainer: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  emptyText: {
-    fontSize: 16,
-    color: "#999",
   },
 });

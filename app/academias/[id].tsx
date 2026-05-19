@@ -20,6 +20,7 @@ import AppHeader from "../../components/AppHeader";
 import { supabase } from "../../lib/supabase";
 import { normalizeImageUrl } from "../../lib/imageUtils";
 import BottomTabBar from '@/components/BottomTabBar';
+import { useAuth } from "../../context/AuthContext";
 
 const { width } = Dimensions.get('window');
 
@@ -79,6 +80,10 @@ interface Torneio {
 interface Ranking {
   id: string;
   nome: string;
+  descricao: string;
+  formato: string;
+  periodo: string;
+  tipo_acesso: string;
   categoria: string;
   ativo: boolean;
   total_jogadores: number;
@@ -91,22 +96,63 @@ const TIPO_QUADRA_LABELS: Record<string, string> = {
   sintetica: "Sintética",
 };
 
+const FORMATO_LABELS: Record<string, string> = {
+  atp: "ATP Style",
+  maui: "Maui",
+  vitorias: "Por Vitórias",
+  elo: "ELO Rating",
+};
+
+const ACESSO_CONFIG: Record<string, { label: string; icon: string; color: string }> = {
+  aberto: { label: "Aberto", icon: "earth", color: "#27C46E" },
+  privado: { label: "Privado", icon: "lock-closed", color: "#EF4444" },
+  por_convite: { label: "Por Convite", icon: "hand-left", color: "#F59E0B" },
+};
+
 export default function AcademiaDetalhesScreen() {
   const { id } = useLocalSearchParams();
   const router = useRouter();
+  const { user } = useAuth();
   const [loading, setLoading] = useState(true);
   const [academia, setAcademia] = useState<Academia | null>(null);
   const [planType, setPlanType] = useState<string | null>(null);
   const [quadras, setQuadras] = useState<Quadra[]>([]);
   const [planos, setPlanos] = useState<Plano[]>([]);
   const [torneios, setTorneios] = useState<Torneio[]>([]);
+  const [torneiosPassados, setTorneiosPassados] = useState<Torneio[]>([]);
   const [rankings, setRankings] = useState<Ranking[]>([]);
   const [fotoAtual, setFotoAtual] = useState(0);
   const scrollViewRef = useRef<ScrollView>(null);
 
   useEffect(() => {
     loadAcademiaDetalhes();
-  }, [id]);
+    if (user?.id && id) {
+      registrarVisualizacao();
+    }
+  }, [id, user?.id]);
+
+  async function registrarVisualizacao() {
+    try {
+      const hoje = new Date();
+      const inicioHoje = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate());
+
+      const { count } = await supabase
+        .from("perfil_visualizacoes")
+        .select("id", { count: "exact", head: true })
+        .eq("perfil_id", id)
+        .eq("usuario_id", user?.id)
+        .gte("visualizado_em", inicioHoje.toISOString());
+
+      if ((count || 0) < 3) {
+        await supabase.from("perfil_visualizacoes").insert({
+          perfil_id: id,
+          usuario_id: user?.id,
+        });
+      }
+    } catch (error) {
+      console.error("Erro ao registrar visualização:", error);
+    }
+  }
 
   async function loadAcademiaDetalhes() {
     try {
@@ -142,13 +188,13 @@ export default function AcademiaDetalhesScreen() {
         quadras_rapida: profileData.quadras_rapida || 0,
         quadras_grama: profileData.quadras_grama || 0,
       });
-      setPlanType(profileData.plan_type);
+      setPlanType(profileData.plano || profileData.plan_type);
 
       // Buscar quadras
       const { data: quadrasData, error: quadrasError } = await supabase
         .from("quadras")
         .select("*")
-        .eq("empresa_id", id)
+        .eq("academia_id", id)
         .eq("ativa", true)
         .order("nome");
 
@@ -168,18 +214,40 @@ export default function AcademiaDetalhesScreen() {
         setPlanos(planosData);
       }
 
-      // Buscar torneios ativos e próximos
+      // Buscar empresa vinculada ao profile
       const hoje = new Date().toISOString().split('T')[0];
-      const { data: torneiosData, error: torneiosError } = await supabase
-        .from("torneios")
-        .select("*")
-        .eq("empresa_id", id)
-        .gte("data_fim", hoje)
-        .order("data_inicio")
-        .limit(3);
+      const { data: empresaData } = await supabase
+        .from("empresas")
+        .select("id")
+        .eq("user_id", id)
+        .single();
 
-      if (!torneiosError && torneiosData) {
-        setTorneios(torneiosData);
+      if (empresaData?.id) {
+        // Buscar torneios ativos e próximos
+        const { data: torneiosData, error: torneiosError } = await supabase
+          .from("torneios")
+          .select("*")
+          .eq("empresa_id", empresaData.id)
+          .gte("data_fim", hoje)
+          .order("data_inicio")
+          .limit(3);
+
+        if (!torneiosError && torneiosData) {
+          setTorneios(torneiosData);
+        }
+
+        // Buscar torneios já realizados
+        const { data: torneiosPassadosData, error: torneiosPassadosError } = await supabase
+          .from("torneios")
+          .select("*")
+          .eq("empresa_id", empresaData.id)
+          .lt("data_fim", hoje)
+          .order("data_fim", { ascending: false })
+          .limit(5);
+
+        if (!torneiosPassadosError && torneiosPassadosData) {
+          setTorneiosPassados(torneiosPassadosData);
+        }
       }
 
       // Buscar rankings ativos
@@ -188,7 +256,10 @@ export default function AcademiaDetalhesScreen() {
         .select(`
           id,
           nome,
-          categorias,
+          descricao,
+          formato,
+          periodo,
+          tipo_acesso,
           status,
           ranking_participantes(count)
         `)
@@ -200,6 +271,10 @@ export default function AcademiaDetalhesScreen() {
         const rankingsFormatados = rankingsData.map((r: any) => ({
           id: r.id,
           nome: r.nome,
+          descricao: r.descricao,
+          formato: r.formato,
+          periodo: r.periodo,
+          tipo_acesso: r.tipo_acesso,
           categoria: Array.isArray(r.categorias) ? r.categorias.join(', ') : r.categorias || 'Geral',
           ativo: r.status === 'ativo',
           total_jogadores: r.ranking_participantes?.[0]?.count || 0,
@@ -221,7 +296,7 @@ export default function AcademiaDetalhesScreen() {
     if (!academia?.whatsapp) return;
     const numero = academia.whatsapp.replace(/\D/g, "");
     const mensagem = encodeURIComponent(
-      `Olá! Encontrei a ${academia.nome} no Easy Tennis e gostaria de mais informações.`
+      `Olá! Encontrei a ${academia.nome} no +Tennis e gostaria de mais informações.`
     );
     const url = `https://wa.me/55${numero}?text=${mensagem}`;
     Linking.openURL(url);
@@ -326,6 +401,14 @@ export default function AcademiaDetalhesScreen() {
                 ))}
               </View>
             )}
+
+            {/* Badge Premium sobre o carrossel */}
+            {planType === 'premium' && (
+              <View style={styles.premiumBadgeOverlay}>
+                <Ionicons name="tennisball" size={12} color="#fff" />
+                <Text style={styles.premiumBadgeOverlayText}>Premium</Text>
+              </View>
+            )}
           </View>
         ) : (
           <View style={styles.imagePlaceholder}>
@@ -335,15 +418,7 @@ export default function AcademiaDetalhesScreen() {
 
         {/* Informações Principais */}
         <View style={styles.section}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Text style={styles.academiaName}>{academia.nome}</Text>
-            {planType === 'premium' && (
-              <View style={styles.premiumBadgeHeader}>
-                <Ionicons name="star" size={14} color="#FFD700" />
-                <Text style={styles.premiumBadgeHeaderText}>Premium</Text>
-              </View>
-            )}
-          </View>
+          <Text style={styles.academiaName}>{academia.nome}</Text>
 
           {academia.descricao && (
             <Text style={styles.descricao}>{academia.descricao}</Text>
@@ -354,23 +429,19 @@ export default function AcademiaDetalhesScreen() {
             <View style={styles.statItem}>
               <Ionicons name="tennisball" size={24} color="#6D4AFF" />
               <Text style={styles.statNumber}>
-                {academia.quadras_saibro + academia.quadras_rapida + academia.quadras_grama}
+                {quadras.length}
               </Text>
               <Text style={styles.statLabel}>Quadras</Text>
             </View>
 
-            <View style={styles.statItem}>
-              <Ionicons name="star" size={24} color="#FFA500" />
-              <Text style={styles.statNumber}>4.8</Text>
-              <Text style={styles.statLabel}>Avaliação</Text>
-            </View>
+
           </View>
         </View>
 
         {/* Planos e Mensalidades - DESTAQUE */}
         {planos.length > 0 && (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>💳 Planos e Mensalidades</Text>
+            <Text style={styles.sectionTitle}>Planos e Mensalidades</Text>
 
             {planos.map((plano) => (
               <View key={plano.id} style={styles.planoCard}>
@@ -402,112 +473,188 @@ export default function AcademiaDetalhesScreen() {
         {/* Torneios Ativos/Próximos */}
         {torneios.length > 0 && (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>🏆 Torneios</Text>
+            <Text style={styles.sectionTitle}>Torneios</Text>
 
             {torneios.map((torneio) => {
-              const dataInicio = new Date(torneio.data_inicio);
-              const dataFimInscricoes = torneio.data_fim_inscricoes 
-                ? new Date(torneio.data_fim_inscricoes) 
+              const dataFimInscricoes = torneio.data_fim_inscricoes
+                ? new Date(torneio.data_fim_inscricoes)
                 : null;
               const inscricoesAbertas = dataFimInscricoes && dataFimInscricoes > new Date();
 
               return (
-                <TouchableOpacity 
-                  key={torneio.id} 
-                  style={styles.torneioCard}
-                  onPress={() => router.push(`/torneio/${torneio.id}` as any)}
+                <TouchableOpacity
+                  key={torneio.id}
+                  style={styles.rankingCard}
+                  activeOpacity={0.7}
+                  onPress={() => router.push(`/torneios/${torneio.id}` as any)}
                 >
-                  <View style={styles.torneioHeader}>
-                    <Text style={styles.torneioNome}>{torneio.nome}</Text>
-                    {inscricoesAbertas && (
-                      <View style={styles.inscricoesAbertasBadge}>
-                        <Text style={styles.inscricoesAbertasText}>Inscrições Abertas</Text>
-                      </View>
-                    )}
-                  </View>
-
-                  <View style={styles.torneioInfo}>
-                    <View style={styles.torneioInfoRow}>
-                      <Ionicons name="calendar" size={16} color="#6B7280" />
-                      <Text style={styles.torneioInfoText}>
-                        Início: {dataInicio.toLocaleDateString('pt-BR')}
+                  <View style={styles.rankingCardHeader}>
+                    <View style={styles.rankingCardTitleRow}>
+                      <Text style={styles.rankingCardTitle} numberOfLines={1}>
+                        {torneio.nome}
                       </Text>
-                    </View>
-
-                    {torneio.data_inicio_inscricoes && torneio.data_fim_inscricoes && (
-                      <View style={styles.torneioInfoRow}>
-                        <Ionicons name="clipboard" size={16} color="#6B7280" />
-                        <Text style={styles.torneioInfoText}>
-                          Inscrições: {new Date(torneio.data_inicio_inscricoes).toLocaleDateString('pt-BR')} até {new Date(torneio.data_fim_inscricoes).toLocaleDateString('pt-BR')}
-                        </Text>
-                      </View>
-                    )}
-
-                    <View style={styles.torneioInfoRow}>
-                      <Ionicons name="trophy" size={16} color="#6B7280" />
-                      <Text style={styles.torneioInfoText}>
-                        Categoria: {torneio.categoria}
-                      </Text>
+                      {inscricoesAbertas ? (
+                        <View style={[styles.acessoBadge, { backgroundColor: '#10B981' }]}>
+                          <Ionicons name="checkmark-circle" size={12} color="#FFF" />
+                          <Text style={styles.acessoBadgeText}>Inscrições Abertas</Text>
+                        </View>
+                      ) : (
+                        <View style={[styles.acessoBadge, { backgroundColor: '#6D4AFF' }]}>
+                          <Ionicons name="trophy" size={12} color="#FFF" />
+                          <Text style={styles.acessoBadgeText}>Em Andamento</Text>
+                        </View>
+                      )}
                     </View>
                   </View>
 
-                  <View style={styles.verDetalhesButton}>
-                    <Text style={styles.verDetalhesText}>Ver Detalhes</Text>
-                    <Ionicons name="chevron-forward" size={16} color="#6D4AFF" />
+                  <View style={styles.rankingCardInfo}>
+                    <View style={styles.rankingCardInfoItem}>
+                      <Ionicons name="calendar" size={16} color="#7D3CFF" />
+                      <Text style={styles.rankingCardInfoText}>
+                        {new Date(torneio.data_inicio).toLocaleDateString('pt-BR')} até {new Date(torneio.data_fim).toLocaleDateString('pt-BR')}
+                      </Text>
+                    </View>
+                    {torneio.categoria ? (
+                      <View style={styles.rankingCardInfoItem}>
+                        <Ionicons name="people" size={16} color="#7D3CFF" />
+                        <Text style={styles.rankingCardInfoText}>{torneio.categoria}</Text>
+                      </View>
+                    ) : null}
                   </View>
+
+                  <TouchableOpacity
+                    style={styles.rankingCardVerButton}
+                    onPress={() => router.push(`/torneios/${torneio.id}` as any)}
+                  >
+                    <Text style={styles.rankingCardVerButtonText}>Ver Torneio</Text>
+                    <Ionicons name="arrow-forward" size={16} color="#7D3CFF" />
+                  </TouchableOpacity>
                 </TouchableOpacity>
               );
             })}
           </View>
         )}
 
-        {/* Rankings Ativos */}
-        {rankings.length > 0 && (
+        {/* Torneios Realizados */}
+        {torneiosPassados.length > 0 && (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>📊 Rankings</Text>
+            <Text style={styles.sectionTitle}>Torneios Realizados</Text>
 
-            {rankings.map((ranking) => (
-              <TouchableOpacity 
-                key={ranking.id} 
+            {torneiosPassados.map((torneio) => (
+              <TouchableOpacity
+                key={torneio.id}
                 style={styles.rankingCard}
-                onPress={() => router.push(`/rankings/${ranking.id}` as any)}
+                activeOpacity={0.7}
+                onPress={() => router.push(`/torneios/${torneio.id}` as any)}
               >
-                <View style={styles.rankingHeader}>
-                  <Text style={styles.rankingNome}>{ranking.nome}</Text>
-                  <View style={styles.rankingAtivoBadge}>
-                    <Ionicons name="checkmark-circle" size={16} color="#10B981" />
-                    <Text style={styles.rankingAtivoText}>Ativo</Text>
+                <View style={styles.rankingCardHeader}>
+                  <View style={styles.rankingCardTitleRow}>
+                    <Text style={styles.rankingCardTitle} numberOfLines={1}>
+                      {torneio.nome}
+                    </Text>
+                    <View style={[styles.acessoBadge, { backgroundColor: '#6B7280' }]}>
+                      <Ionicons name="checkmark" size={12} color="#FFF" />
+                      <Text style={styles.acessoBadgeText}>Concluído</Text>
+                    </View>
                   </View>
                 </View>
 
-                <View style={styles.rankingInfo}>
-                  <View style={styles.rankingInfoRow}>
-                    <Ionicons name="trophy" size={16} color="#6B7280" />
-                    <Text style={styles.rankingInfoText}>
-                      Categoria: {ranking.categoria}
+                <View style={styles.rankingCardInfo}>
+                  <View style={styles.rankingCardInfoItem}>
+                    <Ionicons name="calendar" size={16} color="#7D3CFF" />
+                    <Text style={styles.rankingCardInfoText}>
+                      {new Date(torneio.data_inicio).toLocaleDateString('pt-BR')} até {new Date(torneio.data_fim).toLocaleDateString('pt-BR')}
                     </Text>
                   </View>
-
-                  <View style={styles.rankingInfoRow}>
-                    <Ionicons name="people" size={16} color="#6B7280" />
-                    <Text style={styles.rankingInfoText}>
-                      {ranking.total_jogadores} jogador{ranking.total_jogadores !== 1 ? 'es' : ''}
-                    </Text>
-                  </View>
+                  {torneio.categoria ? (
+                    <View style={styles.rankingCardInfoItem}>
+                      <Ionicons name="people" size={16} color="#7D3CFF" />
+                      <Text style={styles.rankingCardInfoText}>{torneio.categoria}</Text>
+                    </View>
+                  ) : null}
                 </View>
 
-                <View style={styles.verDetalhesButton}>
-                  <Text style={styles.verDetalhesText}>Ver Ranking</Text>
-                  <Ionicons name="chevron-forward" size={16} color="#6D4AFF" />
-                </View>
+                <TouchableOpacity
+                  style={styles.rankingCardVerButton}
+                  onPress={() => router.push(`/torneios/${torneio.id}` as any)}
+                >
+                  <Text style={styles.rankingCardVerButtonText}>Ver Resultados</Text>
+                  <Ionicons name="arrow-forward" size={16} color="#7D3CFF" />
+                </TouchableOpacity>
               </TouchableOpacity>
             ))}
           </View>
         )}
 
+        {/* Rankings Ativos */}
+        {rankings.length > 0 && (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Rankings</Text>
+
+            {rankings.map((ranking) => {
+              const acessoConfig = ACESSO_CONFIG[ranking.tipo_acesso] || ACESSO_CONFIG.aberto;
+              return (
+                <TouchableOpacity
+                  key={ranking.id}
+                  style={styles.rankingCard}
+                  activeOpacity={0.7}
+                  onPress={() => router.push(`/rankings/${ranking.id}` as any)}
+                >
+                  {/* Header do Card */}
+                  <View style={styles.rankingCardHeader}>
+                    <View style={styles.rankingCardTitleRow}>
+                      <Text style={styles.rankingCardTitle} numberOfLines={1}>
+                        {ranking.nome}
+                      </Text>
+                      {/* Badge de Acesso */}
+                      <View style={[styles.acessoBadge, { backgroundColor: acessoConfig.color }]}>
+                        <Ionicons name={acessoConfig.icon as any} size={12} color="#FFF" />
+                        <Text style={styles.acessoBadgeText}>{acessoConfig.label}</Text>
+                      </View>
+                    </View>
+
+                    {ranking.descricao && (
+                      <Text style={styles.rankingCardDescription} numberOfLines={2}>
+                        {ranking.descricao}
+                      </Text>
+                    )}
+                  </View>
+
+                  {/* Informações */}
+                  <View style={styles.rankingCardInfo}>
+                    <View style={styles.rankingCardInfoItem}>
+                      <Ionicons name="trophy" size={16} color="#7D3CFF" />
+                      <Text style={styles.rankingCardInfoText}>{FORMATO_LABELS[ranking.formato] || ranking.formato}</Text>
+                    </View>
+
+                    <View style={styles.rankingCardInfoItem}>
+                      <Ionicons name="calendar" size={16} color="#7D3CFF" />
+                      <Text style={styles.rankingCardInfoText}>{ranking.periodo}</Text>
+                    </View>
+
+                    <View style={styles.rankingCardInfoItem}>
+                      <Ionicons name="people" size={16} color="#7D3CFF" />
+                      <Text style={styles.rankingCardInfoText}>{ranking.total_jogadores} jogador{ranking.total_jogadores !== 1 ? 'es' : ''}</Text>
+                    </View>
+                  </View>
+
+                  {/* Botão Ver Ranking */}
+                  <TouchableOpacity
+                    style={styles.rankingCardVerButton}
+                    onPress={() => router.push(`/rankings/${ranking.id}` as any)}
+                  >
+                    <Text style={styles.rankingCardVerButtonText}>Ver Ranking</Text>
+                    <Ionicons name="arrow-forward" size={16} color="#7D3CFF" />
+                  </TouchableOpacity>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
+
         {/* Informações de Contato */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>📍 Localização e Contato</Text>
+          <Text style={styles.sectionTitle}>Localização e Contato</Text>
 
           {academia.endereco && (
             <TouchableOpacity style={styles.infoRow} onPress={openMaps}>
@@ -533,9 +680,9 @@ export default function AcademiaDetalhesScreen() {
             </View>
           )}
 
-          {planType !== 'premium' && (
+          {planType !== 'premium' && academia.telefone && (
             <View style={styles.premiumBanner}>
-              <Ionicons name="lock-closed" size={16} color="#FFD700" />
+              <Ionicons name="lock-closed" size={20} color="#F59E0B" />
               <Text style={styles.premiumText}>
                 Telefone e horário disponíveis no plano Premium
               </Text>
@@ -546,7 +693,7 @@ export default function AcademiaDetalhesScreen() {
         {/* Redes Sociais e Site */}
         {(academia.instagram || academia.facebook || academia.site_url) && (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>🌐 Redes Sociais e Site</Text>
+            <Text style={styles.sectionTitle}>Redes Sociais e Site</Text>
 
             <View style={styles.redesSociaisContainer}>
               {academia.instagram && (
@@ -641,10 +788,10 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: "rgba(255, 255, 255, 0.5)",
+    backgroundColor: "#8d8d8d76",
   },
   indicadorAtivo: {
-    backgroundColor: "#FFF",
+    backgroundColor: "#56565689",
     width: 24,
   },
   imagePlaceholder: {
@@ -849,51 +996,94 @@ const styles = StyleSheet.create({
     color: "#6D4AFF",
   },
   rankingCard: {
-    backgroundColor: "#F9FAFB",
-    borderRadius: 12,
+    backgroundColor: "#FFF",
+    borderRadius: 16,
     padding: 16,
     marginBottom: 12,
-    borderWidth: 1,
-    borderColor: "#E5E7EB",
+    gap: 12,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
   },
-  rankingHeader: {
+  rankingCardHeader: {
+    gap: 8,
+  },
+  rankingCardTitleRow: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 12,
+    justifyContent: "space-between",
+    gap: 12,
   },
-  rankingNome: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: "#111827",
+  rankingCardTitle: {
     flex: 1,
+    fontSize: 18,
+    fontWeight: "600",
+    color: "#1F2937",
   },
-  rankingAtivoBadge: {
+  rankingStatusBadge: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    backgroundColor: "#ECFDF5",
     paddingHorizontal: 8,
     paddingVertical: 4,
-    borderRadius: 6,
+    borderRadius: 12,
+    backgroundColor: "#D1FAE5",
   },
-  rankingAtivoText: {
+  rankingStatusBadgeText: {
     fontSize: 11,
     fontWeight: "600",
     color: "#10B981",
   },
-  rankingInfo: {
-    gap: 8,
-    marginBottom: 12,
+  rankingCardInfo: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 16,
   },
-  rankingInfoRow: {
+  rankingCardInfoItem: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    gap: 6,
   },
-  rankingInfoText: {
+  rankingCardInfoText: {
     fontSize: 14,
     color: "#6B7280",
+    fontWeight: "500",
+  },
+  rankingCardVerButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    backgroundColor: "#F3F4F6",
+    borderRadius: 12,
+    marginTop: 4,
+  },
+  rankingCardVerButtonText: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: "#7D3CFF",
+  },
+  acessoBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  acessoBadgeText: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: "#FFF",
+  },
+  rankingCardDescription: {
+    fontSize: 13,
+    color: "#6B7280",
+    lineHeight: 18,
   },
   premiumBanner: {
     flexDirection: "row",
@@ -909,18 +1099,21 @@ const styles = StyleSheet.create({
     color: "#B8860B",
     flex: 1,
   },
-  premiumBadgeHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#6D4AFF",
+  premiumBadgeOverlay: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#7D3CFF',
     paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingVertical: 5,
     borderRadius: 12,
-    gap: 4,
+    gap: 5,
   },
-  premiumBadgeHeaderText: {
-    color: "#FFD700",
-    fontSize: 11,
-    fontWeight: "bold",
+  premiumBadgeOverlayText: {
+    color: '#fff',
+    fontSize: 12,
+    fontWeight: 'bold',
   },
 });

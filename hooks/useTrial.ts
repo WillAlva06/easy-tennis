@@ -1,4 +1,4 @@
-// hooks/useTrial.ts
+// hooks/useTrial.ts - CORRIGIDO
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 
@@ -8,6 +8,7 @@ interface TrialStatus {
   trialEndDate: Date | null;
   hasActivePlan: boolean;
   planType: 'trial' | 'basico' | 'premium' | null;
+  plano: string | null; // Campo adicional para verificar plano legado
 }
 
 export function useTrial(userId: string | undefined) {
@@ -17,6 +18,7 @@ export function useTrial(userId: string | undefined) {
     trialEndDate: null,
     hasActivePlan: false,
     planType: null,
+    plan_type: null,
   });
   const [loading, setLoading] = useState(true);
 
@@ -33,7 +35,7 @@ export function useTrial(userId: string | undefined) {
     try {
       const { data: profile } = await supabase
         .from('profiles')
-        .select('plan_type, trial_end_date, created_at')
+        .select('plan_type, trial_end_date, created_at, plano')
         .eq('id', userId)
         .single();
 
@@ -55,6 +57,21 @@ export function useTrial(userId: string | undefined) {
           trialEndDate: null,
           hasActivePlan: true,
           planType: profile.plan_type,
+          plano: profile.plano,
+        });
+        setLoading(false);
+        return;
+      }
+
+      // Se tem plano legado (campo plano === 'premium')
+      if (profile.plano === 'premium') {
+        setTrialStatus({
+          isInTrial: false,
+          daysRemaining: 0,
+          trialEndDate: null,
+          hasActivePlan: true,
+          planType: 'premium',
+          plano: profile.plano,
         });
         setLoading(false);
         return;
@@ -73,6 +90,7 @@ export function useTrial(userId: string | undefined) {
             trialEndDate,
             hasActivePlan: false,
             planType: 'trial',
+            plano: profile.plano,
           });
         } else {
           // Trial expirado
@@ -82,6 +100,7 @@ export function useTrial(userId: string | undefined) {
             trialEndDate,
             hasActivePlan: false,
             planType: null,
+            plano: profile.plano,
           });
         }
       } else {
@@ -106,6 +125,7 @@ export function useTrial(userId: string | undefined) {
             trialEndDate: newTrialEnd,
             hasActivePlan: false,
             planType: 'trial',
+            plano: profile.plano,
           });
         } else {
           setTrialStatus({
@@ -114,6 +134,7 @@ export function useTrial(userId: string | undefined) {
             trialEndDate: newTrialEnd,
             hasActivePlan: false,
             planType: null,
+            plano: profile.plano,
           });
         }
       }

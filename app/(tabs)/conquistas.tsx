@@ -1,4 +1,4 @@
-// app/(tabs)/conquistas.tsx
+// app/(tabs)/conquistas.tsx - VERSÃO FINAL
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
@@ -12,6 +12,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { LinearGradient } from 'expo-linear-gradient';
 import { Dropdown } from "react-native-element-dropdown";
 import { useAuth } from "../../context/AuthContext";
 import { supabase } from "../../lib/supabase";
@@ -21,7 +22,9 @@ interface Badge {
   nome: string;
   descricao: string;
   icone: any;
+
   cor: string;
+  gradiente: [string, string];
   tipo: string;
 }
 
@@ -95,22 +98,36 @@ const FAIXAS_ETARIAS = [
   { label: "Master (45+)", value: "master" },
 ];
 
-// Badges - Design leve e moderno
+// 🎨 Todos com o mesmo gradiente azul→roxo
 const BADGES_FIXOS: Badge[] = [
   {
-    id: "maiores_elos",
-    nome: "Maiores ELOs",
-    descricao: "Jogadores com maior rating ELO",
-    icone: "trending-up",
+    id: "maiores_elos_simples",
+    nome: "Maiores ELOs de Simples",
+    descricao: "Jogadores com maior rating ELO em simples",
+    icone: "person",
+
     cor: "#8B5CF6",
-    tipo: "elo",
+    gradiente: ["#3B82F6", "#8B5CF6"],
+    tipo: "elo_simples",
+  },
+  {
+    id: "maiores_elos_duplas",
+    nome: "Maiores ELOs de Duplas",
+    descricao: "Jogadores com maior rating ELO em duplas",
+    icone: "people",
+
+    cor: "#8B5CF6",
+    gradiente: ["#3B82F6", "#8B5CF6"],
+    tipo: "elo_duplas",
   },
   {
     id: "maior_xp",
     nome: "Maior Pontuação XP",
     descricao: "Jogadores com mais experiência acumulada",
     icone: "flash",
-    cor: "#6D4AFF",
+
+    cor: "#8B5CF6",
+    gradiente: ["#3B82F6", "#8B5CF6"],
     tipo: "xp",
   },
   {
@@ -118,7 +135,9 @@ const BADGES_FIXOS: Badge[] = [
     nome: "Maior Sequência de Vitórias",
     descricao: "Maior número de vitórias consecutivas",
     icone: "flame",
-    cor: "#F59E0B",
+
+    cor: "#8B5CF6",
+    gradiente: ["#3B82F6", "#8B5CF6"],
     tipo: "sequencia",
   },
   {
@@ -126,15 +145,19 @@ const BADGES_FIXOS: Badge[] = [
     nome: "Mais Vitórias",
     descricao: "Jogadores com mais vitórias totais",
     icone: "medal",
-    cor: "#EAB308",
+
+    cor: "#8B5CF6",
+    gradiente: ["#3B82F6", "#8B5CF6"],
     tipo: "vitorias",
   },
   {
     id: "campeao_torneios",
-    nome: "Campeão de Torneios",
-    descricao: "Mais vitórias em torneios oficiais",
+    nome: "Guerreiro de Torneios",
+    descricao: "Mais vitórias em partidas de torneios oficiais",
     icone: "trophy",
-    cor: "#A855F7",
+
+    cor: "#8B5CF6",
+    gradiente: ["#3B82F6", "#8B5CF6"],
     tipo: "torneio",
   },
   {
@@ -142,7 +165,9 @@ const BADGES_FIXOS: Badge[] = [
     nome: "Rei dos Amistosos",
     descricao: "Mais vitórias em partidas amistosas",
     icone: "people",
-    cor: "#EC4899",
+
+    cor: "#8B5CF6",
+    gradiente: ["#3B82F6", "#8B5CF6"],
     tipo: "amistoso",
   },
   {
@@ -150,7 +175,9 @@ const BADGES_FIXOS: Badge[] = [
     nome: "Mestre da Consistência",
     descricao: "Maior aproveitamento (% de vitórias)",
     icone: "checkmark-circle",
-    cor: "#10B981",
+
+    cor: "#8B5CF6",
+    gradiente: ["#3B82F6", "#8B5CF6"],
     tipo: "aproveitamento",
   },
   {
@@ -158,7 +185,9 @@ const BADGES_FIXOS: Badge[] = [
     nome: "Dominador",
     descricao: "Maior saldo de games",
     icone: "stats-chart",
-    cor: "#F97316",
+
+    cor: "#8B5CF6",
+    gradiente: ["#3B82F6", "#8B5CF6"],
     tipo: "saldo_games",
   },
   {
@@ -166,7 +195,9 @@ const BADGES_FIXOS: Badge[] = [
     nome: "Mais Ativo",
     descricao: "Maior número de partidas jogadas",
     icone: "calendar",
-    cor: "#3B82F6",
+
+    cor: "#8B5CF6",
+    gradiente: ["#3B82F6", "#8B5CF6"],
     tipo: "total_partidas",
   },
   {
@@ -174,7 +205,9 @@ const BADGES_FIXOS: Badge[] = [
     nome: "Rei do Ranking",
     descricao: "Mais vitórias em partidas de ranking",
     icone: "podium",
-    cor: "#14B8A6",
+
+    cor: "#8B5CF6",
+    gradiente: ["#3B82F6", "#8B5CF6"],
     tipo: "ranking",
   },
   {
@@ -182,7 +215,9 @@ const BADGES_FIXOS: Badge[] = [
     nome: "Veterano",
     descricao: "Jogador com mais tempo de cadastro",
     icone: "time",
-    cor: "#6366F1",
+
+    cor: "#8B5CF6",
+    gradiente: ["#3B82F6", "#8B5CF6"],
     tipo: "veterano",
   },
   {
@@ -190,14 +225,27 @@ const BADGES_FIXOS: Badge[] = [
     nome: "Invencível",
     descricao: "Maior sequência atual de vitórias",
     icone: "shield-checkmark",
-    cor: "#EF4444",
+
+    cor: "#8B5CF6",
+    gradiente: ["#3B82F6", "#8B5CF6"],
     tipo: "sequencia_atual",
   },
 ];
 
+// ✂️ Função para limitar nome a 4 palavras
+function limitarNome(nomeCompleto: string | null | undefined): string {
+  if (!nomeCompleto) return "Sem nome";
+  const palavras = nomeCompleto.trim().split(/\s+/);
+  if (palavras.length <= 4) {
+    return nomeCompleto;
+  }
+  return palavras.slice(0, 4).join(" ");
+}
+
 export default function RankingScreen() {
   const { user } = useAuth();
   const [badges, setBadges] = useState<BadgeComLideres[]>([]);
+  const [allBadges, setAllBadges] = useState<BadgeComLideres[]>([]); // ranking completo para busca
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   
@@ -252,17 +300,25 @@ export default function RankingScreen() {
 
   async function loadBadges() {
     try {
-      const badgesComLideres: BadgeComLideres[] = [];
-
-      for (const badge of BADGES_FIXOS) {
-        const lideres = await loadLideresPorBadge(badge);
-        badgesComLideres.push({
+      // Carregar todas as badges em paralelo com Promise.all
+      const badgesPromises = BADGES_FIXOS.map(async (badge) => {
+        const allLideres = await loadLideresPorBadge(badge);
+        // Para exibição normal: top 3 + usuário logado (se não estiver no top 3)
+        const top3 = allLideres.slice(0, 3);
+        const usuarioNoTop3 = top3.some(p => p.is_current_user);
+        const lideresDisplay = usuarioNoTop3
+          ? top3
+          : [...top3, ...(allLideres.find(p => p.is_current_user) ? [allLideres.find(p => p.is_current_user)!] : [])];
+        return {
           badge,
-          lideres,
-        });
-      }
+          lideres: lideresDisplay,
+          allLideres, // ranking completo para busca
+        };
+      });
 
+      const badgesComLideres = await Promise.all(badgesPromises) as any[];
       setBadges(badgesComLideres);
+      setAllBadges(badgesComLideres);
     } catch (err) {
     } finally {
       setLoading(false);
@@ -275,8 +331,9 @@ export default function RankingScreen() {
       // Buscar todos os perfis com filtros
       let profileQuery = supabase
         .from("profiles")
-        .select("id, name, username, xp, categoria, cidade, estado, elo_rating, created_at, genero, data_nascimento")
-        .eq("tipo_conta", "jogador");
+        .select("id, name, nome, username, xp, categoria, categoria_sugerida, cidade, estado, elo_rating, elo_duplas, created_at, genero, data_nascimento")
+        .eq("tipo_conta", "jogador")
+        .is("tipo_empresa", null);
 
       if (selectedEstado) {
         profileQuery = profileQuery.eq("estado", selectedEstado);
@@ -285,7 +342,7 @@ export default function RankingScreen() {
         profileQuery = profileQuery.eq("cidade", selectedCidade);
       }
       if (selectedCategoria) {
-        profileQuery = profileQuery.eq("categoria", selectedCategoria);
+        profileQuery = profileQuery.or(`categoria.eq.${selectedCategoria},categoria_sugerida.eq.${selectedCategoria}`);
       }
       if (selectedGenero) {
         profileQuery = profileQuery.eq("genero", selectedGenero);
@@ -293,10 +350,15 @@ export default function RankingScreen() {
 
       const { data: profiles } = await profileQuery;
 
+      // Filtrar usuarios sem nome valido (client-side)
+      let profilesFiltrados = profiles?.filter((p: any) => {
+        const nomeValido = (p.name && p.name.trim().length > 0) || (p.nome && p.nome.trim().length > 0);
+        return nomeValido;
+      }) || [];
+      
       // Filtrar por faixa etária (client-side)
-      let profilesFiltrados = profiles;
-      if (selectedFaixaEtaria && profiles) {
-        profilesFiltrados = profiles.filter((p: any) => {
+      if (selectedFaixaEtaria && profilesFiltrados) {
+        profilesFiltrados = profilesFiltrados.filter((p: any) => {
           if (!p.data_nascimento) return false;
           const idade = Math.floor(
             (new Date().getTime() - new Date(p.data_nascimento).getTime()) / 
@@ -319,14 +381,20 @@ export default function RankingScreen() {
 
       // Calcular valores para cada perfil baseado no tipo de badge
       const profilesComValor = await Promise.all(
-        profilesFiltrados.map(async (profile) => {
+        (profilesFiltrados || []).map(async (profile) => {
           let valor = 0;
           let valorFormatado = "";
 
           switch (badge.tipo) {
             case "elo":
+            case "elo_simples":
               valor = profile.elo_rating || 1000;
               valorFormatado = `${valor}`;
+              break;
+
+            case "elo_duplas":
+              valor = parseFloat(profile.elo_duplas) || 1000;
+              valorFormatado = `${Math.round(valor)}`;
               break;
 
             case "xp":
@@ -353,136 +421,162 @@ export default function RankingScreen() {
                 .from("matches")
                 .select("*")
                 .or(`player1_id.eq.${profile.id},player2_id.eq.${profile.id}`)
-                .eq("status", "confirmed")
-                .order("match_date", { ascending: true });
+                .eq("status", "confirmed");
 
-              if (badge.tipo === "vitorias") {
-                valor = matches
-                  ? matches.filter((m: any) => m.winner_id === profile.id).length
-                  : 0;
+              const { data: torneioMatches } = await supabase
+                .from("partidas_torneio")
+                .select("*")
+                .or(`player1_id.eq.${profile.id},player2_id.eq.${profile.id}`)
+                .eq("resultado_confirmado", true);
+
+              const todasPartidas = [...(matches || []), ...(torneioMatches || [])];
+              
+              if (badge.tipo === "total_partidas") {
+                valor = todasPartidas.length;
                 valorFormatado = `${valor}`;
-              } else if (badge.tipo === "total_partidas") {
-                valor = matches ? matches.length : 0;
-                valorFormatado = `${valor}`;
+              } else if (badge.tipo === "vitorias") {
+                const vitorias = todasPartidas.filter(
+                  (m: any) => m.winner_id === profile.id || m.vencedor_id === profile.id
+                ).length;
+                valor = vitorias;
+                valorFormatado = `${vitorias}`;
               } else if (badge.tipo === "aproveitamento") {
-                const totalPartidas = matches ? matches.length : 0;
-                const vitorias = matches
-                  ? matches.filter((m: any) => m.winner_id === profile.id).length
+                const vitorias = todasPartidas.filter(
+                  (m: any) => m.winner_id === profile.id || m.vencedor_id === profile.id
+                ).length;
+                const aproveitamento = todasPartidas.length > 0 
+                  ? Math.round((vitorias / todasPartidas.length) * 100) 
                   : 0;
-                valor = totalPartidas > 0 ? Math.round((vitorias / totalPartidas) * 100) : 0;
-                valorFormatado = `${valor}%`;
-              } else if (badge.tipo === "saldo_games") {
-                let saldo = 0;
-                matches?.forEach((match: any) => {
-                  if (!match.score) return;
-                  const sets = match.score.split(',').map((s: string) => s.trim());
-                  sets.forEach((set: string) => {
-                    const games = set.split('-').map((g: string) => parseInt(g.trim()));
-                    if (games.length === 2 && !isNaN(games[0]) && !isNaN(games[1])) {
-                      if (match.player1_id === profile.id) {
-                        saldo += games[0] - games[1];
-                      } else {
-                        saldo += games[1] - games[0];
-                      }
-                    }
-                  });
+                valor = aproveitamento;
+                valorFormatado = `${aproveitamento}%`;
+              } else if (badge.tipo === "sequencia" || badge.tipo === "sequencia_atual") {
+                // Calcular maior sequência de vitórias
+                const partidasOrdenadas = todasPartidas.sort((a: any, b: any) => {
+                  const dateA = new Date(a.created_at || a.data_partida).getTime();
+                  const dateB = new Date(b.created_at || b.data_partida).getTime();
+                  return dateA - dateB;
                 });
-                valor = saldo;
-                valorFormatado = saldo > 0 ? `+${saldo}` : `${saldo}`;
-              } else if (badge.tipo === "sequencia") {
+                
                 let sequenciaAtual = 0;
                 let maiorSequencia = 0;
-                matches?.forEach((match: any) => {
-                  if (match.winner_id === profile.id) {
+                
+                for (const partida of partidasOrdenadas) {
+                  const venceu = partida.winner_id === profile.id || partida.vencedor_id === profile.id;
+                  if (venceu) {
                     sequenciaAtual++;
-                    maiorSequencia = Math.max(maiorSequencia, sequenciaAtual);
+                    if (sequenciaAtual > maiorSequencia) {
+                      maiorSequencia = sequenciaAtual;
+                    }
                   } else {
                     sequenciaAtual = 0;
                   }
-                });
-                valor = maiorSequencia;
+                }
+                
+                if (badge.tipo === "sequencia_atual") {
+                  valor = sequenciaAtual;
+                } else {
+                  valor = maiorSequencia;
+                }
                 valorFormatado = `${valor}`;
-              } else if (badge.tipo === "sequencia_atual") {
-                let sequenciaAtual = 0;
-                const matchesRecentes = matches ? [...matches].reverse() : [];
-                for (const match of matchesRecentes) {
-                  if (match.winner_id === profile.id) {
-                    sequenciaAtual++;
-                  } else {
-                    break;
+              } else if (badge.tipo === "saldo_games") {
+                // Calcular saldo de games (games ganhos - games perdidos)
+                let gamesGanhos = 0;
+                let gamesPerdidos = 0;
+                
+                for (const partida of todasPartidas) {
+                  // Parsear o campo score: "6-1, 6-2, 7-5"
+                  const score = partida.score || partida.placar || "";
+                  if (!score) continue;
+                  
+                  const isPlayer1 = partida.player1_id === profile.id || partida.jogador1_id === profile.id;
+                  
+                  // Split por vírgula para separar os sets
+                  const sets = score.split(",").map((s: string) => s.trim());
+                  
+                  for (const set of sets) {
+                    // Split por hífen para pegar os games: "6-1" -> [6, 1]
+                    const games = set.split("-").map((g: string) => parseInt(g.trim()) || 0);
+                    if (games.length !== 2) continue;
+                    
+                    if (isPlayer1) {
+                      gamesGanhos += games[0];  // Primeiro número é do player1
+                      gamesPerdidos += games[1]; // Segundo número é do player2
+                    } else {
+                      gamesGanhos += games[1];   // Segundo número é do player2
+                      gamesPerdidos += games[0]; // Primeiro número é do player1
+                    }
                   }
                 }
-                valor = sequenciaAtual;
-                valorFormatado = `${valor}`;
+                
+                valor = gamesGanhos - gamesPerdidos;
+                valorFormatado = valor > 0 ? `+${valor}` : `${valor}`;
               }
               break;
 
             case "torneio":
+              // Contar vitórias em torneios excluindo partidas de bye
+              const { data: torneioWins } = await supabase
+                .from("partidas_torneio")
+                .select("id, player1_name, player2_name")
+                .eq("vencedor_id", profile.id)
+                .eq("status", "finalizada");
+              // Filtrar partidas de bye (onde algum jogador é "Bye")
+              const vitoriasSemBye = (torneioWins || []).filter((p: any) => {
+                const p1 = (p.player1_name || "").toLowerCase();
+                const p2 = (p.player2_name || "").toLowerCase();
+                return !p1.includes("bye") && !p2.includes("bye");
+              });
+              valor = vitoriasSemBye.length;
+              valorFormatado = `${valor}`;
+              break;
+
             case "amistoso":
-            case "ranking":
-              const { data: matchesTipo } = await supabase
+              const { data: amistosoWins } = await supabase
                 .from("matches")
                 .select("*")
-                .or(`player1_id.eq.${profile.id},player2_id.eq.${profile.id}`)
-                .eq("status", "confirmed")
-                .eq("tipo", badge.tipo);
+                .eq("winner_id", profile.id)
+                .eq("match_type", "amistoso")
+                .eq("status", "confirmed");
+              valor = amistosoWins?.length || 0;
+              valorFormatado = `${valor}`;
+              break;
 
-              valor = matchesTipo
-                ? matchesTipo.filter((m: any) => m.winner_id === profile.id)
-                    .length
-                : 0;
+            case "ranking":
+              const { data: rankingWins } = await supabase
+                .from("matches")
+                .select("*")
+                .eq("winner_id", profile.id)
+                .eq("match_type", "ranking")
+                .eq("status", "confirmed");
+              valor = rankingWins?.length || 0;
               valorFormatado = `${valor}`;
               break;
           }
 
           return {
-            ...profile,
+            user_id: profile.id,
+            nome: (profile.nome || profile.name || profile.username || "Sem nome").trim(),
             valor,
             valorFormatado,
+            categoria: profile.categoria_sugerida || profile.categoria || "Sem categoria",
+            cidade: profile.cidade || "",
+            estado: profile.estado || "",
+            is_current_user: profile.id === user?.id,
           };
         })
       );
 
-      // Ordenar por valor
-      profilesComValor.sort((a, b) => b.valor - a.valor);
+      // Ordenar todos
+      const sorted = profilesComValor
+        .filter((p) => p.valor > 0)
+        .sort((a, b) => b.valor - a.valor)
+        .map((p, index) => ({
+          ...p,
+          posicao: index + 1,
+        }));
 
-      // Pegar top 3
-      const top3 = profilesComValor.slice(0, 3);
-
-      // Montar lista de líderes
-      const lideres: Lider[] = top3.map((profile, index) => ({
-        posicao: index + 1,
-        user_id: profile.id,
-        nome: profile.name || "Jogador",
-        valor: profile.valor,
-        valorFormatado: profile.valorFormatado,
-        categoria: profile.categoria || "Sem categoria",
-        cidade: profile.cidade || "",
-        estado: profile.estado || "",
-        is_current_user: profile.id === user?.id,
-      }));
-
-      // Adicionar usuário atual se não estiver no top 3
-      if (user?.id) {
-        const userProfile = profilesComValor.find((p) => p.id === user.id);
-        if (userProfile && !lideres.find((l) => l.is_current_user)) {
-          const userPosition =
-            profilesComValor.findIndex((p) => p.id === user.id) + 1;
-          lideres.push({
-            posicao: userPosition,
-            user_id: userProfile.id,
-            nome: userProfile.name || "Você",
-            valor: userProfile.valor,
-            valorFormatado: userProfile.valorFormatado,
-            categoria: userProfile.categoria || "Sem categoria",
-            cidade: userProfile.cidade || "",
-            estado: userProfile.estado || "",
-            is_current_user: true,
-          });
-        }
-      }
-
-      return lideres;
+      // Retorna o ranking completo (a limitação para exibição é feita em loadBadges)
+      return sorted;
     } catch (err) {
       return [];
     }
@@ -506,18 +600,25 @@ export default function RankingScreen() {
 
     return (
       <View style={styles.badgeCard}>
-        {/* Header da Badge - Design leve */}
-        <View style={styles.badgeHeader}>
-          <View style={[styles.badgeIcon, { backgroundColor: badge.cor + "10" }]}>
-            <Ionicons name={badge.icone as any} size={16} color={badge.cor} />
+        {/* 🎨 Header com gradiente e ícone */}
+        <LinearGradient
+          colors={badge.gradiente as any}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 0 }}
+          style={styles.badgeHeaderGradient}
+        >
+          <View style={styles.headerContent}>
+            <View style={styles.iconContainer}>
+              <Ionicons name={badge.icone as any} size={22} color="#FFF" />
+            </View>
+            <View style={styles.headerTextContainer}>
+              <Text style={styles.badgeNome}>{badge.nome}</Text>
+              <Text style={styles.badgeDescricao}>{badge.descricao}</Text>
+            </View>
           </View>
-          <View style={styles.badgeInfo}>
-            <Text style={styles.badgeNome}>{badge.nome}</Text>
-            <Text style={styles.badgeDescricao}>{badge.descricao}</Text>
-          </View>
-        </View>
+        </LinearGradient>
 
-        {/* Líderes - Design minimalista */}
+        {/* Líderes - Design limpo mantido */}
         <View style={styles.lideresContainer}>
           {lideres.length === 0 ? (
             <Text style={styles.emptyText}>Nenhum dado disponível</Text>
@@ -542,20 +643,20 @@ export default function RankingScreen() {
                   )}
                 </View>
 
-                {/* Nome e Info */}
+                {/* Nome e Info - com limitador de 4 palavras */}
                 <View style={styles.liderInfo}>
                   <Text style={styles.liderNome}>
-                    {lider.nome}
+                    {limitarNome(lider.nome)}
                     {lider.is_current_user && " (Você)"}
                   </Text>
                   <Text style={styles.liderDetalhes}>
                     {lider.categoria}
-                    {lider.cidade && ` • ${lider.cidade}`}
+                    {lider.estado && ` • ${lider.estado}`}
                   </Text>
                 </View>
 
-                {/* Valor clean */}
-                <Text style={[styles.valorText, { color: badge.cor }]}>
+                {/* 💜 Valor sempre roxo */}
+                <Text style={styles.valorText}>
                   {lider.valorFormatado || lider.valor}
                 </Text>
               </TouchableOpacity>
@@ -668,7 +769,14 @@ export default function RankingScreen() {
 
       {/* Lista de Badges */}
       <FlatList
-        data={badges}
+        data={badges.map((b: any) => ({
+          ...b,
+          lideres: searchQuery.trim()
+            ? (b.allLideres || b.lideres).filter((l: any) =>
+                l.nome.toLowerCase().includes(searchQuery.trim().toLowerCase())
+              )
+            : b.lideres,
+        }))}
         keyExtractor={(item) => item.badge.id}
         renderItem={renderBadgeCard}
         refreshControl={
@@ -768,51 +876,64 @@ const styles = StyleSheet.create({
   },
   listContainer: {
     padding: 16,
-    gap: 12,
+    gap: 16,
   },
   badgeCard: {
     backgroundColor: "#FFF",
-    borderRadius: 14,
-    padding: 14,
+    borderRadius: 16,
+    overflow: "hidden",
     borderWidth: 1,
-    borderColor: "#F0F0F0",
+    borderColor: "#8B5CF6",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
   },
-  badgeHeader: {
+  // 🎨 Header com gradiente e ícone
+  badgeHeaderGradient: {
+    padding: 16,
+    paddingVertical: 18,
+  },
+  headerContent: {
     flexDirection: "row",
     alignItems: "center",
-    marginBottom: 12,
-    gap: 10,
+    gap: 12,
   },
-  badgeIcon: {
-    width: 34,
-    height: 34,
+  iconContainer: {
+    width: 40,
+    height: 40,
     borderRadius: 10,
+    backgroundColor: "rgba(255,255,255,0.2)",
     justifyContent: "center",
     alignItems: "center",
   },
-  badgeInfo: {
+  headerTextContainer: {
     flex: 1,
   },
   badgeNome: {
-    fontSize: 15,
-    fontWeight: "600",
-    color: "#111827",
-    marginBottom: 1,
+    fontSize: 17,
+    fontWeight: "700",
+    color: "#FFF",
+    marginBottom: 3,
   },
   badgeDescricao: {
     fontSize: 12,
-    color: "#9CA3AF",
+    color: "rgba(255,255,255,0.9)",
   },
   lideresContainer: {
+    padding: 14,
     gap: 6,
   },
   liderRow: {
     flexDirection: "row",
     alignItems: "center",
-    padding: 10,
+    padding: 12,
     backgroundColor: "#FAFAFA",
-    borderRadius: 10,
+    borderRadius: 12,
     gap: 10,
+    borderWidth: 1,
+    borderColor: "#8a5cf64b",
   },
   currentUserRow: {
     backgroundColor: "#F5F3FF",
@@ -835,18 +956,20 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   liderNome: {
-    fontSize: 14,
-    fontWeight: "500",
+    fontSize: 15,
+    fontWeight: "600",
     color: "#111827",
-    marginBottom: 1,
+    marginBottom: 2,
   },
   liderDetalhes: {
-    fontSize: 11,
+    fontSize: 12,
     color: "#9CA3AF",
   },
+  // 💜 Valor sempre roxo
   valorText: {
-    fontSize: 15,
+    fontSize: 17,
     fontWeight: "700",
+    color: "#8B5CF6",
   },
   emptyText: {
     fontSize: 13,

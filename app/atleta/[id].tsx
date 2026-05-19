@@ -1,10 +1,12 @@
 // app/atleta/[id].tsx
 import { Ionicons } from "@expo/vector-icons";
-import { useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { useLocalSearchParams, useRouter, useFocusEffect, Href } from "expo-router";
+import { useEffect, useState, useCallback, useRef } from "react";
 import {
   ActivityIndicator,
+  Alert,
   Dimensions,
+  FlatList,
   Image,
   Linking,
   ScrollView,
@@ -16,12 +18,29 @@ import {
 import { LinearGradient } from "expo-linear-gradient";
 import AppHeader from "../../components/AppHeader";
 import { supabase } from "../../lib/supabase";
-import { normalizeImageUrl } from "../../lib/imageUtils";
 import { useElo } from "@/hooks/useElo";
 import { getCategoriaByElo } from "@/utils/eloCategory";
 import BottomTabBar from '@/components/BottomTabBar';
+import MatchCard from '@/components/MatchCard';
+import ConquistasModal from '@/components/ConquistasModal';
 
 const { width } = Dimensions.get("window");
+
+// ✅ AVATARES COM IONICONS (sempre funcionam!)
+const AVATARES = [
+  { icon: "tennisball", color: "#6D4AFF", bg: "#F5F0FF" },
+  { icon: "trophy", color: "#10B981", bg: "#ECFDF5" },
+  { icon: "star", color: "#EF4444", bg: "#FEF2F2" },
+  { icon: "heart", color: "#EC4899", bg: "#FDF2F8" },
+  { icon: "flash", color: "#3B82F6", bg: "#EFF6FF" },
+  { icon: "flame", color: "#F59E0B", bg: "#FFFBEB" },
+  { icon: "rocket", color: "#8B5CF6", bg: "#FAF5FF" },
+  { icon: "diamond", color: "#14B8A6", bg: "#F0FDFA" },
+  { icon: "shield-checkmark", color: "#06B6D4", bg: "#ECFEFF" },
+  { icon: "medal", color: "#F97316", bg: "#FFF7ED" },
+  { icon: "sparkles", color: "#A855F7", bg: "#FAF5FF" },
+  { icon: "planet", color: "#6366F1", bg: "#EEF2FF" },
+];
 
 interface ProfileData {
   id: string;
@@ -36,14 +55,13 @@ interface ProfileData {
   xp: number;
   level: number;
   telefone?: string | null;
+  whatsapp_visivel?: boolean;
+  plan_type?: string;
   racket?: string;
   forehand?: string;
   backhand?: string;
   genero?: string;
   data_nascimento?: string;
-  plan?: string;
-  plano?: string;
-  plan_type?: string;
 }
 
 interface Stats {
@@ -61,6 +79,8 @@ interface Match {
   player2_id: string;
   player1_name: string;
   player2_name: string;
+  player1_avatar?: string | null;
+  player2_avatar?: string | null;
   winner_id: string;
   score: string;
   match_date: string;
@@ -68,43 +88,12 @@ interface Match {
   tipo?: string;
   game_format?: string;
   location?: string;
-}
-
-// Funções auxiliares para badges
-function getTipoBadgeColor(tipo: string) {
-  switch (tipo) {
-    case "torneio":
-      return "#054143ff";
-    case "ranking":
-      return "#6c0549ff";
-    case "amistoso":
-    default:
-      return "#480b85ff";
-  }
-}
-
-function getTipoIcon(tipo: string) {
-  switch (tipo) {
-    case "torneio":
-      return "trophy";
-    case "ranking":
-      return "stats-chart";
-    case "amistoso":
-    default:
-      return "people";
-  }
-}
-
-function getTipoLabel(tipo: string) {
-  switch (tipo) {
-    case "torneio":
-      return "Torneio";
-    case "ranking":
-      return "Ranking";
-    case "amistoso":
-    default:
-      return "Amistoso";
-  }
+  status: string;
+  modalidade?: string;
+  parceiro_id?: string | null;
+  parceiro_nome?: string | null;
+  jogador3_id?: string | null;
+  jogador3_nome?: string | null;
 }
 
 export default function AtletaPublicProfile() {
@@ -115,8 +104,77 @@ export default function AtletaPublicProfile() {
   const [matches, setMatches] = useState<Match[]>([]);
   const [loading, setLoading] = useState(true);
   const [filtroStats, setFiltroStats] = useState<"todos" | "torneio" | "amistoso" | "ranking">("todos");
+  const [tipoJogo, setTipoJogo] = useState<'simples' | 'duplas'>('simples');
   const [userId, setUserId] = useState<string | null>(null);
+  const [seguidores, setSeguidores] = useState(0);
+  const [seguindo, setSeguindo] = useState(0);
+  const [isFollowing, setIsFollowing] = useState(false);
+  const [playerAvatars, setPlayerAvatars] = useState<{ [key: string]: string | null }>({});
+  const [conquistas, setConquistas] = useState<any[]>([]);
+  const [showConquistasModal, setShowConquistasModal] = useState(false);
   const { eloData, loading: eloLoading } = useElo(id as string);
+  
+  // Estados para carrosséis
+  const [conquistasIndex, setConquistasIndex] = useState(0);
+  const [partidasIndex, setPartidasIndex] = useState(0);
+  const conquistasRef = useRef<FlatList>(null);
+  const partidasRef = useRef<FlatList>(null);
+
+  // ✅ FUNÇÃO: Renderizar avatar ou foto
+  function renderAvatar(url: string | null | undefined, size: number = 120) {
+    if (url && url.startsWith("avatar_")) {
+      const index = parseInt(url.replace("avatar_", ""));
+      const avatar = AVATARES[index];
+      if (avatar) {
+        return (
+          <View
+            style={[
+              {
+                width: size,
+                height: size,
+                borderRadius: size / 2,
+                backgroundColor: avatar.bg,
+                justifyContent: "center",
+                alignItems: "center",
+              },
+            ]}
+          >
+            <Ionicons name={avatar.icon as any} size={size * 0.5} color={avatar.color} />
+          </View>
+        );
+      }
+    }
+
+    if (url && (url.startsWith("http") || url.startsWith("file") || url.includes("supabase"))) {
+      return (
+        <Image
+          source={{ uri: url }}
+          style={{
+            width: size,
+            height: size,
+            borderRadius: size / 2,
+            borderWidth: 3,
+            borderColor: "#fff",
+          }}
+        />
+      );
+    }
+
+    return (
+      <View
+        style={{
+          width: size,
+          height: size,
+          borderRadius: size / 2,
+          backgroundColor: "#F0F0F0",
+          justifyContent: "center",
+          alignItems: "center",
+        }}
+      >
+        <Ionicons name="person-circle" size={size} color="#6D4AFF" />
+      </View>
+    );
+  }
 
   useEffect(() => {
     async function getCurrentUser() {
@@ -131,21 +189,77 @@ export default function AtletaPublicProfile() {
   useEffect(() => {
     if (id) {
       loadProfileData();
+      loadSeguidores();
     }
   }, [id]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (id && userId) {
+        loadSeguidores();
+      }
+      return () => {};
+    }, [id, userId])
+  );
 
   useEffect(() => {
     if (profile) {
       calcularEstatisticas();
     }
-  }, [filtroStats, profile]);
+  }, [filtroStats, tipoJogo, profile]);
+
+  useEffect(() => {
+    const loadAvatars = async () => {
+      const avatarMap: { [key: string]: string | null } = {};
+      
+      for (const match of matches) {
+        if (!avatarMap[match.player1_id]) {
+          try {
+            const { data } = await supabase.from("profiles").select("foto_url").eq("id", match.player1_id).single();
+            avatarMap[match.player1_id] = data?.foto_url || null;
+          } catch (err) {
+            avatarMap[match.player1_id] = null;
+          }
+        }
+        if (!avatarMap[match.player2_id]) {
+          try {
+            const { data } = await supabase.from("profiles").select("foto_url").eq("id", match.player2_id).single();
+            avatarMap[match.player2_id] = data?.foto_url || null;
+          } catch (err) {
+            avatarMap[match.player2_id] = null;
+          }
+        }
+        // Parceiro (duplas)
+        if (match.parceiro_id && !avatarMap[match.parceiro_id]) {
+          try {
+            const { data } = await supabase.from("profiles").select("foto_url").eq("id", match.parceiro_id).single();
+            avatarMap[match.parceiro_id] = data?.foto_url || null;
+          } catch (err) {
+            avatarMap[match.parceiro_id] = null;
+          }
+        }
+        // Jogador 3 (duplas)
+        if (match.jogador3_id && !avatarMap[match.jogador3_id]) {
+          try {
+            const { data } = await supabase.from("profiles").select("foto_url").eq("id", match.jogador3_id).single();
+            avatarMap[match.jogador3_id] = data?.foto_url || null;
+          } catch (err) {
+            avatarMap[match.jogador3_id] = null;
+          }
+        }
+      }
+      setPlayerAvatars(avatarMap);
+    };
+    if (matches.length > 0) {
+      loadAvatars();
+    }
+  }, [matches.length]);
 
   async function loadProfileData() {
     try {
-      // Buscar perfil do jogador
       const { data: profileData, error } = await supabase
         .from("profiles")
-        .select("*")
+        .select("*, whatsapp_visivel, plan_type")
         .eq("id", id)
         .single();
 
@@ -153,9 +267,117 @@ export default function AtletaPublicProfile() {
 
       setProfile(profileData);
       await calcularEstatisticas();
+
+      // Buscar conquistas do atleta
+      const { data: userBadges } = await supabase
+        .from('user_badges')
+        .select(`
+          earned_at,
+          badges (
+            name,
+            description,
+            icon,
+            xp_required
+          )
+        `)
+        .eq('user_id', id)
+        .order('earned_at', { ascending: false });
+
+      if (userBadges) {
+        const conquistasFormatadas = userBadges.map((ub: any) => ({
+          icone: ub.badges.icon || 'trophy',
+          titulo: ub.badges.name,
+          descricao: ub.badges.description,
+          xp: ub.badges.xp_required,
+          data: new Date(ub.earned_at).toLocaleDateString('pt-BR'),
+        }));
+        setConquistas(conquistasFormatadas);
+      } else {
+        setConquistas([]);
+      }
     } catch (err) {
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function loadSeguidores() {
+    try {
+      const { data: followersData } = await supabase
+        .from("followers")
+        .select("*")
+        .eq("following_id", id);
+
+      setSeguidores(followersData?.length || 0);
+
+      const { data: followingData } = await supabase
+        .from("followers")
+        .select("*")
+        .eq("follower_id", id);
+
+      setSeguindo(followingData?.length || 0);
+
+      if (userId && userId !== id) {
+        const { data: isFollowingData } = await supabase
+          .from("followers")
+          .select("*")
+          .eq("follower_id", userId)
+          .eq("following_id", id);
+
+        setIsFollowing((isFollowingData && isFollowingData.length > 0) || false);
+      }
+    } catch (err) {
+      console.error("Erro ao carregar seguidores:", err);
+    }
+  }
+
+  async function toggleFollow() {
+    if (!userId || userId === id) return;
+
+    if (isFollowing) {
+      Alert.alert(
+        "Deixar de Seguir",
+        `Tem certeza que deseja deixar de seguir ${profile?.name}?`,
+        [
+          {
+            text: "Cancelar",
+            style: "cancel",
+          },
+          {
+            text: "Deixar de Seguir",
+            style: "destructive",
+            onPress: async () => {
+              try {
+                await supabase
+                  .from("followers")
+                  .delete()
+                  .eq("follower_id", userId)
+                  .eq("following_id", id);
+
+                setIsFollowing(false);
+                setSeguidores((prev) => Math.max(0, prev - 1));
+              } catch (err) {
+                console.error("Erro ao deixar de seguir:", err);
+                Alert.alert("Erro", "Não foi possível deixar de seguir.");
+              }
+            },
+          },
+        ]
+      );
+      return;
+    }
+
+    try {
+      await supabase.from("followers").insert({
+        follower_id: userId,
+        following_id: id,
+      });
+
+      setIsFollowing(true);
+      setSeguidores((prev) => prev + 1);
+    } catch (err) {
+      console.error("Erro ao seguir:", err);
+      Alert.alert("Erro", "Não foi possível seguir este atleta.");
     }
   }
 
@@ -163,83 +385,129 @@ export default function AtletaPublicProfile() {
     if (!id) return;
 
     try {
-      // Buscar partidas confirmadas
       let query = supabase
         .from("matches")
         .select("*")
-        .or(`player1_id.eq.${id},player2_id.eq.${id}`)
+        .or(`player1_id.eq.${id},player2_id.eq.${id},parceiro_id.eq.${id},jogador3_id.eq.${id}`)
         .eq("status", "confirmed");
 
-      // Aplicar filtro por tipo
       if (filtroStats !== "todos") {
         query = query.eq("tipo", filtroStats);
       }
 
-      const { data: matchesData } = await query;
+      if (tipoJogo === 'simples') {
+        query = query.eq("modalidade", "simples");
+      } else {
+        query = query.eq("modalidade", "duplas");
+      }
 
-      if (matchesData) {
-        const vitorias = matchesData.filter((m: any) => m.winner_id === id).length;
-        const derrotas = matchesData.length - vitorias;
+      const { data: matchesData, error } = await query;
 
-        // Calcular saldo de games
-        let saldoGames = 0;
-        matchesData.forEach((match: any) => {
-          if (match.score) {
-            const sets = match.score.split(",").map((s: string) => s.trim());
-            sets.forEach((set: string) => {
-              const [g1, g2] = set.split("-").map(Number);
-              if (!isNaN(g1) && !isNaN(g2)) {
-                if (match.player1_id === id) {
-                  saldoGames += g1 - g2;
-                } else {
-                  saldoGames += g2 - g1;
-                }
-              }
-            });
+      if (error) throw error;
+
+      let vitorias = 0;
+      let derrotas = 0;
+      let saldoGames = 0;
+      let sequenciaAtual = 0;
+      let maiorSequencia = 0;
+
+      matchesData?.forEach((match: any) => {
+        // ✅ CORRIGIDO: Verificar vitória em simples E duplas
+        const venceu = match.winner_id === id || 
+                       (match.modalidade === 'duplas' && match.parceiro_id === id && match.winner_id === match.player1_id);
+
+        if (venceu) {
+          vitorias++;
+          sequenciaAtual++;
+          if (sequenciaAtual > maiorSequencia) {
+            maiorSequencia = sequenciaAtual;
           }
-        });
-
-        // Calcular maior sequência
-        let maiorSequencia = 0;
-        let sequenciaAtual = 0;
-        const partidasOrdenadas = matchesData.sort(
-          (a: any, b: any) =>
-            new Date(a.match_date).getTime() - new Date(b.match_date).getTime()
-        );
-
-        partidasOrdenadas.forEach((match: any) => {
-          if (match.winner_id === id) {
-            sequenciaAtual++;
-            maiorSequencia = Math.max(maiorSequencia, sequenciaAtual);
-          } else {
-            sequenciaAtual = 0;
-          }
-        });
-
-        setStats({
-          vitorias,
-          derrotas,
-          total_partidas: matchesData.length,
-          aproveitamento: matchesData.length > 0 ? (vitorias / matchesData.length) * 100 : 0,
-          saldo_games: saldoGames,
-          maior_sequencia: maiorSequencia,
-        });
-
-        // Buscar últimas 5 partidas
-        const { data: recentMatches } = await supabase
-          .from("matches")
-          .select("id, player1_id, player2_id, player1_name, player2_name, winner_id, score, match_date, match_type, tipo, game_format, location")
-          .or(`player1_id.eq.${id},player2_id.eq.${id}`)
-          .eq("status", "confirmed")
-          .order("match_date", { ascending: false })
-          .limit(5);
-
-        if (recentMatches) {
-          setMatches(recentMatches as any);
+        } else {
+          derrotas++;
+          sequenciaAtual = 0;
         }
+
+        const sets = match.score?.split(", ") || [];
+        sets.forEach((set: string) => {
+          const scores = set.split("-").map((s: string) => parseInt(s.trim()));
+          if (scores.length === 2 && !isNaN(scores[0]) && !isNaN(scores[1])) {
+            // ✅ CORRIGIDO: Considerar se é parceiro em duplas
+            const isPlayer1 = match.player1_id === id;
+            const isParceiro = match.modalidade === 'duplas' && match.parceiro_id === id;
+            const meuScore = (isPlayer1 || isParceiro) ? scores[0] : scores[1];
+            const adversarioScore = (isPlayer1 || isParceiro) ? scores[1] : scores[0];
+            saldoGames += meuScore - adversarioScore;
+          }
+        });
+      });
+
+      const totalPartidas = vitorias + derrotas;
+      const aproveitamento = totalPartidas > 0 ? Math.round((vitorias / totalPartidas) * 100) : 0;
+
+      setStats({
+        vitorias,
+        derrotas,
+        total_partidas: totalPartidas,
+        aproveitamento,
+        saldo_games: saldoGames,
+        maior_sequencia: maiorSequencia,
+      });
+
+      const { data: recentMatches } = await supabase
+        .from("matches")
+        .select("id, player1_id, player2_id, player1_name, player2_name, winner_id, score, match_date, match_type, tipo, game_format, location, status, modalidade, parceiro_id, parceiro_nome, jogador3_id, jogador3_nome")
+        .or(`player1_id.eq.${id},player2_id.eq.${id},parceiro_id.eq.${id},jogador3_id.eq.${id}`)
+        .eq("status", "confirmed")
+        .order("match_date", { ascending: false })
+        .limit(5);
+
+      if (recentMatches) {
+        setMatches(recentMatches as any);
       }
     } catch (err) {
+      console.error("Erro ao calcular estatísticas:", err);
     }
+  }
+
+  function verConfronto() {
+    if (!userId || userId === id) {
+      Alert.alert("Atenção", "Você precisa estar logado para ver o confronto direto.");
+      return;
+    }
+    router.push(`/head-to-head?player1=${profile?.id}&player2=${userId}` as any);
+  }
+
+  function handleFollowersClick() {
+    router.push(`/atleta/${id}/seguidores?type=seguidores` as any);
+  }
+
+  function handleFollowingClick() {
+    router.push(`/atleta/${id}/seguidores?type=seguindo` as any);
+  }
+
+  function handleWhatsAppPress() {
+    const userPlan = profile?.plan_type;
+    const isPremium = userPlan === "premium";
+
+    if (!isPremium) {
+      Alert.alert(
+        "Premium Necessário",
+        "Apenas usuários Premium podem entrar em contato com outros jogadores via WhatsApp.",
+        [
+          {
+            text: "Fazer Upgrade",
+            onPress: () => router.push("/subscription" as any),
+          },
+          {
+            text: "Cancelar",
+            style: "cancel",
+          },
+        ]
+      );
+      return;
+    }
+
+    abrirWhatsApp();
   }
 
   function abrirWhatsApp() {
@@ -249,46 +517,13 @@ export default function AtletaPublicProfile() {
 
     const telefone = profile.telefone.replace(/\D/g, "");
     const mensagem = encodeURIComponent(
-      `Olá ${profile.name}! Vi seu perfil no Easy Tennis e gostaria de conversar.`
+      `Olá, ${profile.name}! Vi seu perfil no +Tennis e gostaria de conversar.`
     );
     const url = `https://wa.me/55${telefone}?text=${mensagem}`;
 
     Linking.openURL(url).catch(() => {
+      Alert.alert("Erro", "Não foi possível abrir o WhatsApp.");
     });
-  }
-
-  function handleClickNome(playerId: string, playerName: string) {
-    if (playerId === id) {
-      // Se clicar no próprio perfil, não faz nada
-      return;
-    }
-    router.push(`/atleta/${playerId}` as any);
-  }
-
-  // Calcular conquistas
-  const conquistas = [];
-  if (stats) {
-    if (stats.vitorias >= 1) {
-      conquistas.push({
-        icone: "trophy",
-        titulo: "Primeira Vitória",
-        descricao: "Venceu sua primeira partida",
-      });
-    }
-    if (stats.maior_sequencia >= 5) {
-      conquistas.push({
-        icone: "flame",
-        titulo: "Sequência de 5",
-        descricao: `${stats.maior_sequencia} vitórias seguidas`,
-      });
-    }
-    if (stats.total_partidas >= 10) {
-      conquistas.push({
-        icone: "star",
-        titulo: "10 Partidas",
-        descricao: "Jogou 10 partidas confirmadas",
-      });
-    }
   }
 
   if (loading) {
@@ -301,318 +536,436 @@ export default function AtletaPublicProfile() {
 
   if (!profile) {
     return (
-      <View style={styles.container}>
-        <AppHeader title="Perfil não encontrado" showBack />
-        <View style={styles.emptyContainer}>
-          <Ionicons name="person-outline" size={80} color="#CCC" />
-          <Text style={styles.emptyText}>Atleta não encontrado</Text>
-        </View>
+      <View style={styles.loadingContainer}>
+        <Text>Perfil não encontrado</Text>
       </View>
     );
   }
 
-  // Normalizar URL da imagem usando imageUtils
-  const fotoUrl = normalizeImageUrl(profile.foto_url || profile.profile_photo);
+  const planType = profile.plan_type || "free";
+  const isPremium = planType.toLowerCase() === "premium";
 
   return (
     <View style={styles.container}>
-      <AppHeader title="Perfil do Atleta" showBack />
-      
-      <ScrollView style={styles.scrollView} showsVerticalScrollIndicator={false}>
-        {/* Header com gradiente */}
-        <LinearGradient colors={["#5936CC", "#6D4AFF"]} style={styles.header}>
-          <View style={styles.profileImageContainer}>
-            {fotoUrl ? (
-              <Image source={{ uri: fotoUrl }} style={styles.profileImage} />
-            ) : (
-              <View style={styles.profileImagePlaceholder}>
-                <Ionicons name="person" size={60} color="#FFF" />
+      <AppHeader title="Perfil do Atleta" subtitle="Informações, estatísticas e histórico" showBack={true} showNotifications={true} />
+      <ScrollView contentContainerStyle={{ paddingBottom: 100 }}>
+        <LinearGradient
+          colors={["#6D4AFF", "#5d42b4"]}
+          style={styles.headerGradient}
+        >
+          {renderAvatar(profile.foto_url || profile.profile_photo, 120)}
+          {isPremium && (
+            <View style={styles.premiumBadge}>
+              <Text style={styles.premiumText}>Premium</Text>
+            </View>
+          )}
+          <Text style={styles.profileName}>{profile.name}</Text>
+          <Text style={styles.profileUsername}>@{profile.username}</Text>
+
+          {profile.cidade && profile.estado && (
+            <View style={styles.locationContainer}>
+              <Ionicons name="location" size={16} color="#FFF" />
+              <Text style={styles.locationText}>
+                {profile.cidade}, {profile.estado}
+              </Text>
+            </View>
+          )}
+
+          <View style={styles.statsRow}>
+            <TouchableOpacity 
+              style={styles.statItem}
+              onPress={handleFollowersClick}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.statNumber}>{seguidores}</Text>
+              <Text style={styles.statText}>seguidores</Text>
+            </TouchableOpacity>
+            <View style={styles.statDivider} />
+            <TouchableOpacity 
+              style={styles.statItem}
+              onPress={handleFollowingClick}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.statNumber}>{seguindo}</Text>
+              <Text style={styles.statText}>seguindo</Text>
+            </TouchableOpacity>
+            {stats && (
+              <>
+                <View style={styles.statDivider} />
+                <TouchableOpacity
+                  style={styles.statItem}
+                  onPress={() => {}}
+                  activeOpacity={0.7}
+                >
+                  <Text style={styles.statNumber}>{stats.total_partidas}</Text>
+                  <Text style={styles.statText}>{stats.total_partidas === 1 ? 'resultado' : 'resultados'}</Text>
+                </TouchableOpacity>
+              </>
+            )}
+          </View>
+
+          <View style={styles.actionButtons}>
+            {userId && userId !== id && (
+              <TouchableOpacity
+                style={[styles.followButton, isFollowing && styles.followingButton]}
+                onPress={toggleFollow}
+              >
+                <Ionicons
+                  name={isFollowing ? "checkmark" : "person-add"}
+                  size={16}
+                  color={isFollowing ? "#6D4AFF" : "#FFF"}
+                />
+                <Text style={[styles.followButtonText, isFollowing && styles.followingButtonText]}>
+                  {isFollowing ? "Seguindo" : "Seguir"}
+                </Text>
+              </TouchableOpacity>
+            )}
+
+            {profile.telefone && profile.whatsapp_visivel && (
+              <TouchableOpacity
+                style={styles.whatsappButton}
+                onPress={handleWhatsAppPress}
+              >
+                <Ionicons name="logo-whatsapp" size={16} color="#FFF" />
+                <Text style={styles.whatsappButtonText}>WhatsApp</Text>
+              </TouchableOpacity>
+            )}
+
+            {userId && userId !== id && (
+              <TouchableOpacity
+                style={styles.confrontoButton}
+                onPress={verConfronto}
+              >
+                <Ionicons name="stats-chart" size={16} color="#FFF" />
+                <Text style={styles.confrontoButtonText}>Confronto</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        </LinearGradient>
+
+        {/* CARDS DE PERFORMANCE */}
+        <View style={{ marginHorizontal: 20, marginTop: 20, gap: 10 }}>
+          {/* ELO Simples e ELO Duplas lado a lado */}
+          {eloData && !eloLoading && (
+            <View style={[styles.xpContainer, { marginTop: 0, marginHorizontal: 0 }]}>
+              <View style={[styles.xpCard, { flex: 1, alignItems: 'center' }]}>
+                <Ionicons name="person" size={22} color="#6D4AFF" />
+                <Text style={[styles.xpValue, { fontSize: 18, color: '#6D4AFF' }]}>{eloData.elo_rating || 1000}</Text>
+                <Text style={styles.xpLabel}>ELO Simples</Text>
+                <Text style={[styles.xpLabel, { fontWeight: '600', color: '#1F2937', fontSize: 10 }]} numberOfLines={1} adjustsFontSizeToFit>
+                  {getCategoriaByElo(eloData.elo_rating)}
+                </Text>
+                <Text style={[styles.xpLabel, { color: '#9CA3AF', fontSize: 9 }]}>sugerida</Text>
+              </View>
+              <View style={{ width: 1, backgroundColor: '#F0F0F0', alignSelf: 'stretch', marginVertical: 8 }} />
+              <View style={[styles.xpCard, { flex: 1, alignItems: 'center' }]}>
+                <View style={{ flexDirection: 'row' }}>
+                  <Ionicons name="person" size={18} color="#6D4AFF" style={{ marginRight: -4 }} />
+                  <Ionicons name="person" size={18} color="#6D4AFF" />
+                </View>
+                <Text style={[styles.xpValue, { fontSize: 18, color: '#6D4AFF' }]}>{eloData.elo_duplas || 1000}</Text>
+                <Text style={styles.xpLabel}>ELO Duplas</Text>
+                <Text style={[styles.xpLabel, { fontWeight: '600', color: '#1F2937', fontSize: 10 }]} numberOfLines={1} adjustsFontSizeToFit>
+                  {getCategoriaByElo(eloData.elo_duplas)}
+                </Text>
+                <Text style={[styles.xpLabel, { color: '#9CA3AF', fontSize: 9 }]}>sugerida</Text>
+              </View>
+            </View>
+          )}
+        </View>
+
+        {/* INFORMAÇÕES - CARD Único */}
+        {(profile.racket || profile.forehand || profile.backhand || profile.genero || profile.data_nascimento || profile.xp || profile.level) && (
+          <View style={styles.sectionCard}>
+            <Text style={styles.cardTitle}>Informações</Text>
+            {profile.xp !== undefined && (
+              <View style={styles.infoRow}>
+                <Text style={styles.infoLabel}>XP:</Text>
+                <Text style={styles.infoValue}>{profile.xp}</Text>
+              </View>
+            )}
+            {profile.level !== undefined && (
+              <View style={styles.infoRow}>
+                <Text style={styles.infoLabel}>Nível:</Text>
+                <Text style={styles.infoValue}>{profile.level}</Text>
+              </View>
+            )}
+            {profile.racket && (
+              <View style={styles.infoRow}>
+                <Text style={styles.infoLabel}>Raquete:</Text>
+                <Text style={styles.infoValue}>{profile.racket}</Text>
+              </View>
+            )}
+            {profile.forehand && (
+              <View style={styles.infoRow}>
+                <Text style={styles.infoLabel}>Forehand:</Text>
+                <Text style={styles.infoValue}>{profile.forehand}</Text>
+              </View>
+            )}
+            {profile.backhand && (
+              <View style={styles.infoRow}>
+                <Text style={styles.infoLabel}>Backhand:</Text>
+                <Text style={styles.infoValue}>{profile.backhand}</Text>
+              </View>
+            )}
+            {profile.genero && (
+              <View style={styles.infoRow}>
+                <Text style={styles.infoLabel}>Gênero:</Text>
+                <Text style={styles.infoValue}>{profile.genero.charAt(0).toUpperCase() + profile.genero.slice(1)}</Text>
+              </View>
+            )}
+            {profile.data_nascimento && (
+              <View style={[styles.infoRow, { borderBottomWidth: 0 }]}>
+                <Text style={styles.infoLabel}>Idade:</Text>
+                <Text style={styles.infoValue}>
+                  {(() => {
+                    const today = new Date();
+                    const birthDate = new Date(profile.data_nascimento);
+                    let age = today.getFullYear() - birthDate.getFullYear();
+                    const monthDiff = today.getMonth() - birthDate.getMonth();
+                    if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birthDate.getDate())) {
+                      age--;
+                    }
+                    return age;
+                  })()} anos
+                </Text>
               </View>
             )}
           </View>
-          
-          {(profile.plan === 'premium' || profile.plano === 'premium' || profile.plan_type === 'premium') ? (
-            <View style={styles.premiumBadge}>
-              <Text style={styles.premiumBadgeText}>Premium</Text>
-            </View>
-          ) : (
-            <View style={styles.freeBadge}>
-              <Text style={styles.freeBadgeText}>Free</Text>
-            </View>
-          )}
+        )}
 
-          <Text style={styles.profileName}>{profile.name}</Text>
-          {profile.username && (
-            <Text style={styles.profileUsername}>@{profile.username}</Text>
-          )}
+        {/* CONQUISTAS - CARD ÚNICO COM PREVIEW + MODAL */}
+        {conquistas.length > 0 && (
+          <View style={styles.sectionCard}>
+            <Text style={styles.cardTitle}>Conquistas</Text>
+            {conquistas.length > 6 && (
+              <TouchableOpacity style={{ position: 'absolute', top: 18, right: 18 }} onPress={() => setShowConquistasModal(true)}>
+                <Text style={{ fontSize: 13, color: '#6D4AFF', fontWeight: '600' }}>
+                  Ver todas ({conquistas.length})
+                </Text>
+              </TouchableOpacity>
+            )}
 
-          <View style={styles.locationContainer}>
-            <Ionicons name="location" size={16} color="#FFF" />
-            <Text style={styles.locationText}>
-              {profile.cidade || "Cidade"}, {profile.estado || "UF"}
-            </Text>
-          </View>
-
-          {/* Botão Confronto Direto */}
-          {userId && userId !== id && (
-            <TouchableOpacity
-              style={styles.headToHeadButton}
-              onPress={() => router.push(`/head-to-head?jogador1=${userId}&jogador2=${id}`)}
-            >
-              <Ionicons name="stats-chart" size={20} color="#6D4AFF" />
-              <Text style={styles.headToHeadButtonText}>Ver confronto direto</Text>
-            </TouchableOpacity>
-          )}
-        </LinearGradient>
-
-        {/* XP e Nível */}
-        <View style={styles.xpContainer}>
-          <View style={styles.xpCard}>
-            <Ionicons name="flash" size={24} color="#6D4AFF" />
-            <Text style={styles.xpValue}>{profile.xp}</Text>
-            <Text style={styles.xpLabel}>XP</Text>
-          </View>
-          <View style={styles.xpCard}>
-            <Ionicons name="trophy" size={24} color="#FFD700" />
-            <Text style={styles.xpValue}>{profile.level}</Text>
-            <Text style={styles.xpLabel}>Nível</Text>
-          </View>
-          <View style={styles.xpCard}>
-            <Ionicons name="ribbon" size={24} color="#10B981" />
-            <Text style={styles.xpValue}>{profile.categoria || profile.category || "N/A"}</Text>
-            <Text style={styles.xpLabel}>Escolhida</Text>
-          </View>
-          {eloData && !eloLoading && (
-            <View style={styles.xpCard}>
-              <Ionicons name="flash" size={24} color="#6D4AFF" />
-              <Text style={styles.xpValue}>{getCategoriaByElo(eloData.elo_rating)}</Text>
-              <Text style={styles.xpLabel}>Sugerida (ELO)</Text>
-            </View>
-          )}
-        </View>
-
-        {/* Informações do atleta */}
-        {(profile.racket || profile.forehand || profile.backhand || profile.genero || profile.data_nascimento) && (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Informações</Text>
-            <View style={styles.infoCard}>
-              {[
-                { label: "Raquete:", value: profile.racket },
-                { label: "Forehand:", value: profile.forehand },
-                { label: "Backhand:", value: profile.backhand },
-                { 
-                  label: "Gênero:", 
-                  value: profile.genero ? (
-                    profile.genero === 'masculino' ? 'Masculino' :
-                    profile.genero === 'feminino' ? 'Feminino' :
-                    profile.genero === 'outro' ? 'Outro' : 'Não informado'
-                  ) : null
-                },
-                { 
-                  label: "Idade:", 
-                  value: profile.data_nascimento ? 
-                    `${Math.floor((new Date().getTime() - new Date(profile.data_nascimento).getTime()) / (1000 * 60 * 60 * 24 * 365.25))} anos` 
-                    : null
-                },
-              ].map((item, i) => (
-                item.value && (
-                  <View key={i} style={styles.infoRow}>
-                    <Text style={styles.infoLabel}>{item.label}</Text>
-                    <Text style={styles.infoValue}>{item.value}</Text>
+            {/* Preview: primeiras 6 conquistas em grid 3x2 */}
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-around', rowGap: 16 }}>
+              {conquistas.slice(0, 6).map((item: any, index: number) => (
+                <TouchableOpacity
+                  key={index}
+                  style={{ width: '30%', alignItems: 'center' }}
+                  onPress={conquistas.length > 6 ? () => setShowConquistasModal(true) : undefined}
+                >
+                  <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: '#F5F0FF', borderWidth: 1, borderColor: '#E5E7EB', justifyContent: 'center', alignItems: 'center', overflow: 'visible' }}>
+                    <Ionicons name={item.icone as any} size={30} color="#6D4AFF" />
                   </View>
-                )
+                  <Text style={{ fontSize: 10, fontWeight: '600', color: '#374151', textAlign: 'center', marginTop: 4 }} numberOfLines={2}>
+                    {item.titulo}
+                  </Text>
+                </TouchableOpacity>
               ))}
             </View>
+
+            {conquistas.length > 6 && (
+              <TouchableOpacity style={{ marginTop: 12, alignItems: 'center' }} onPress={() => setShowConquistasModal(true)}>
+                <Text style={{ fontSize: 13, color: '#6D4AFF', fontWeight: '600' }}>
+                  + {conquistas.length - 6} mais conquistas
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
         )}
 
-        {/* Filtros de Estatísticas */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Estatísticas</Text>
-          
-          <View style={styles.filtrosContainer}>
-            {["todos", "torneio", "amistoso", "ranking"].map((filtro) => (
+        {/* Modal completo de conquistas */}
+        <ConquistasModal
+          visible={showConquistasModal}
+          onClose={() => setShowConquistasModal(false)}
+          conquistas={conquistas}
+          nomeJogador={profile?.name}
+        />
+
+        {/* ESTATÍSTICAS - CARD ÚNICO COM LAYOUT AJUSTADO */}
+        {stats && (
+          <View style={styles.sectionCard}>
+            <Text style={styles.cardTitle}>Estatísticas</Text>
+            
+            {/* ✅ SIMPLES/DUPLAS CENTRALIZADOS */}
+            <View style={styles.sectionHeaderContainer}>
+              <View style={styles.tipoJogoContainer}>
+                <TouchableOpacity
+                  style={[
+                    styles.tipoJogoButton,
+                    tipoJogo === 'simples' && styles.tipoJogoButtonActive,
+                  ]}
+                  onPress={() => setTipoJogo('simples')}
+                >
+                  <Text
+                    style={[
+                      styles.tipoJogoText,
+                      tipoJogo === 'simples' && styles.tipoJogoTextActive,
+                    ]}
+                  >
+                    Simples
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[
+                    styles.tipoJogoButton,
+                    tipoJogo === 'duplas' && styles.tipoJogoButtonActive,
+                  ]}
+                  onPress={() => setTipoJogo('duplas')}
+                >
+                  <Text
+                    style={[
+                      styles.tipoJogoText,
+                      tipoJogo === 'duplas' && styles.tipoJogoTextActive,
+                    ]}
+                  >
+                    Duplas
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            {/* ✅ FILTROS CENTRALIZADOS */}
+            <View style={styles.filterContainer}>
               <TouchableOpacity
-                key={filtro}
                 style={[
-                  styles.filtroButton,
-                  filtroStats === filtro && styles.filtroButtonActive,
+                  styles.filterButton,
+                  filtroStats === "todos" && styles.filterButtonActive,
                 ]}
-                onPress={() => setFiltroStats(filtro as any)}
+                onPress={() => setFiltroStats("todos")}
               >
                 <Text
                   style={[
-                    styles.filtroButtonText,
-                    filtroStats === filtro && styles.filtroButtonTextActive,
+                    styles.filterButtonText,
+                    filtroStats === "todos" && styles.filterButtonTextActive,
                   ]}
                 >
-                  {filtro.charAt(0).toUpperCase() + filtro.slice(1)}
+                  Todos
                 </Text>
               </TouchableOpacity>
-            ))}
-          </View>
+              <TouchableOpacity
+                style={[
+                  styles.filterButton,
+                  filtroStats === "torneio" && styles.filterButtonActive,
+                ]}
+                onPress={() => setFiltroStats("torneio")}
+              >
+                <Text
+                  style={[
+                    styles.filterButtonText,
+                    filtroStats === "torneio" && styles.filterButtonTextActive,
+                  ]}
+                >
+                  Torneios
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.filterButton,
+                  filtroStats === "amistoso" && styles.filterButtonActive,
+                ]}
+                onPress={() => setFiltroStats("amistoso")}
+              >
+                <Text
+                  style={[
+                    styles.filterButtonText,
+                    filtroStats === "amistoso" && styles.filterButtonTextActive,
+                  ]}
+                >
+                  Amistosos
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.filterButton,
+                  filtroStats === "ranking" && styles.filterButtonActive,
+                ]}
+                onPress={() => setFiltroStats("ranking")}
+              >
+                <Text
+                  style={[
+                    styles.filterButtonText,
+                    filtroStats === "ranking" && styles.filterButtonTextActive,
+                  ]}
+                >
+                  Rankings
+                </Text>
+              </TouchableOpacity>
+            </View>
 
-          {stats && (
-            <View>
-              {/* Primeira linha */}
-              <View style={styles.statsRow}>
-                <View style={styles.statCard}>
-                  <Text style={styles.statValue}>{stats.vitorias}</Text>
-                  <Text style={styles.statLabel}>Vitórias</Text>
-                </View>
-                <View style={styles.statCard}>
-                  <Text style={styles.statValue}>{stats.derrotas}</Text>
-                  <Text style={styles.statLabel}>Derrotas</Text>
-                </View>
-                <View style={styles.statCard}>
-                  <Text style={styles.statValue}>{stats.total_partidas}</Text>
-                  <Text style={styles.statLabel}>Partidas</Text>
-                </View>
+            {/* ✅ CARDS INTERNOS MAIORES */}
+            <View style={styles.statsContainer}>
+              <View style={styles.statCard}>
+                <Text style={styles.statValue}>{stats.vitorias}</Text>
+                <Text style={styles.statLabel}>Vitórias</Text>
               </View>
-              
-              {/* Segunda linha */}
-              <View style={styles.statsRow}>
-                <View style={styles.statCard}>
-                  <Text style={styles.statValue}>{stats.aproveitamento.toFixed(0)}%</Text>
-                  <Text style={styles.statLabel}>Aproveitamento</Text>
-                </View>
-                <View style={styles.statCard}>
-                  <Text style={styles.statValue}>
-                    {stats.saldo_games > 0 ? "+" : ""}
-                    {stats.saldo_games}
-                  </Text>
-                  <Text style={styles.statLabel}>Saldo de Games</Text>
-                </View>
-                <View style={styles.statCard}>
-                  <Text style={styles.statValue}>{stats.maior_sequencia}</Text>
-                  <Text style={styles.statLabel}>Maior Sequência</Text>
-                </View>
+              <View style={styles.statCard}>
+                <Text style={styles.statValue}>{stats.derrotas}</Text>
+                <Text style={styles.statLabel}>Derrotas</Text>
+              </View>
+              <View style={styles.statCard}>
+                <Text style={styles.statValue}>{stats.total_partidas}</Text>
+                <Text style={styles.statLabel}>Total</Text>
+              </View>
+              <View style={styles.statCard}>
+                <Text style={styles.statValue}>{stats.aproveitamento}%</Text>
+                <Text style={styles.statLabel}>Aproveitamento</Text>
+              </View>
+              <View style={styles.statCard}>
+                <Text style={styles.statValue}>{stats.saldo_games > 0 ? '+' : ''}{stats.saldo_games}</Text>
+                <Text style={styles.statLabel}>Saldo de games</Text>
+              </View>
+              <View style={styles.statCard}>
+                <Text style={styles.statValue}>{stats.maior_sequencia}</Text>
+                <Text style={styles.statLabel}>Maior sequência de vitórias</Text>
               </View>
             </View>
-          )}
-        </View>
+          </View>
+        )}
 
-        {/* Conquistas */}
-        {conquistas.length > 0 && (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Conquistas</Text>
-            <View style={styles.badgesContainer}>
-              {conquistas.map((conquista, index) => (
-                <View key={index} style={styles.badgeCard}>
-                  <Ionicons name={conquista.icone as any} size={32} color="#6D4AFF" />
-                  <Text style={styles.badgeTitle}>{conquista.titulo}</Text>
-                  <Text style={styles.badgeDescription}>{conquista.descricao}</Text>
+        {/* ÚLTIMAS PARTIDAS - CARD ÚNICO COM CARROSSEL */}
+        {matches.length > 0 && (
+          <View style={styles.sectionCard}>
+            <Text style={styles.cardTitle}>Últimas Partidas</Text>
+            <FlatList
+              ref={partidasRef}
+              data={matches}
+              horizontal
+              pagingEnabled
+              showsHorizontalScrollIndicator={false}
+              onMomentumScrollEnd={(event) => {
+                const index = Math.round(event.nativeEvent.contentOffset.x / (width - 80));
+                setPartidasIndex(index);
+              }}
+              renderItem={({ item }) => (
+                <View style={{ width: width - 80, marginRight: 0 }}>
+                  <MatchCard
+                    match={item}
+                    userId={userId || undefined}
+                    showActions={false}
+                    showShareButton={false}
+                    showHeadToHead={true}
+                    playerAvatars={playerAvatars}
+                  />
                 </View>
+              )}
+              keyExtractor={(item) => item.id}
+            />
+            <View style={styles.pagination}>
+              {matches.map((_, index) => (
+                <View
+                  key={index}
+                  style={[
+                    styles.paginationDot,
+                    index === partidasIndex && styles.paginationDotActive,
+                  ]}
+                />
               ))}
             </View>
           </View>
         )}
-
-        {/* Últimas Partidas */}
-        {matches.length > 0 && (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Últimas Partidas</Text>
-            {matches.map((match) => {
-              const isWinner = match.winner_id === id;
-              const vencedorNome = isWinner ? profile.name : (match.player1_id === id ? match.player2_name : match.player1_name);
-              const perdedorNome = isWinner ? (match.player1_id === id ? match.player2_name : match.player1_name) : profile.name;
-
-              const tipoPartida = match.match_type || match.tipo || "amistoso";
-              const formato = match.game_format || "N/A";
-              const formatoExibido = formato
-                .replace("melhor_de_3", "Melhor de 3 sets")
-                .replace("melhor_de_5", "Melhor de 5 sets")
-                .replace("melhor_de_1", "Melhor de 1 set")
-                .replace("set_unico", "Set único");
-
-              const vencedorId = match.winner_id;
-              const perdedorId = match.winner_id === match.player1_id ? match.player2_id : match.player1_id;
-
-              return (
-                <View key={match.id} style={styles.matchCard}>
-                  {/* Badge de Tipo */}
-                  <View style={styles.cardHeader}>
-                    <View
-                      style={[
-                        styles.tipoBadge,
-                        { backgroundColor: getTipoBadgeColor(tipoPartida) },
-                      ]}
-                    >
-                      <Ionicons
-                        name={getTipoIcon(tipoPartida) as any}
-                        size={10}
-                        color="#FFF"
-                      />
-                      <Text style={styles.tipoBadgeTexto}>
-                        {getTipoLabel(tipoPartida)}
-                      </Text>
-                    </View>
-                  </View>
-
-                  {/* Frase Principal */}
-                  <View style={styles.fraseContainer}>
-                    <TouchableOpacity
-                      onPress={() => handleClickNome(vencedorId, vencedorNome)}
-                      activeOpacity={0.7}
-                    >
-                      <Text style={styles.nomeVencedor}>{vencedorNome}</Text>
-                    </TouchableOpacity>
-
-                    <Text style={styles.textoVenceu}> venceu </Text>
-
-                    <TouchableOpacity
-                      onPress={() => handleClickNome(perdedorId, perdedorNome)}
-                      activeOpacity={0.7}
-                    >
-                      <Text style={styles.nomePerdedor}>{perdedorNome}</Text>
-                    </TouchableOpacity>
-
-                    <Text style={styles.textoPor}> por </Text>
-
-                    <Text style={styles.placar}>{match.score || "W.O."}</Text>
-                  </View>
-
-                  {/* Botão Head-to-Head */}
-                  <TouchableOpacity
-                    style={styles.headToHeadButton}
-                    onPress={() => {
-                      router.push(
-                        `/head-to-head?player1=${match.player1_id}&player2=${match.player2_id}` as any
-                      );
-                    }}
-                    activeOpacity={0.7}
-                  >
-                    <Ionicons name="stats-chart" size={14} color="#6D4AFF" />
-                    <Text style={styles.headToHeadText}>Ver confronto direto</Text>
-                  </TouchableOpacity>
-
-                  {/* Informações Adicionais */}
-                  <View style={styles.infoContainer}>
-                    <View style={styles.infoItem}>
-                      <Ionicons name="calendar-outline" size={12} color="#9CA3AF" />
-                      <Text style={styles.infoTexto}>
-                        {new Date(match.match_date).toLocaleDateString("pt-BR")}
-                      </Text>
-                    </View>
-
-                    {match.location && (
-                      <View style={styles.infoItem}>
-                        <Ionicons name="location-outline" size={12} color="#9CA3AF" />
-                        <Text style={styles.infoTexto}>{match.location}</Text>
-                      </View>
-                    )}
-
-                    <View style={styles.infoItem}>
-                      <Ionicons name="tennisball-outline" size={12} color="#9CA3AF" />
-                      <Text style={styles.infoTexto}>{formatoExibido}</Text>
-                    </View>
-                  </View>
-                </View>
-              );
-            })}
-          </View>
-        )}
       </ScrollView>
+
       <BottomTabBar />
     </View>
   );
@@ -629,130 +982,135 @@ const styles = StyleSheet.create({
     alignItems: "center",
     backgroundColor: "#F9FAFB",
   },
-  emptyContainer: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    padding: 40,
-  },
-  emptyText: {
-    fontSize: 16,
-    color: "#9CA3AF",
-    marginTop: 16,
-  },
-  scrollView: {
-    flex: 1,
-  },
-  header: {
+  headerGradient: {
     paddingTop: 40,
-    paddingBottom: 40,
+    paddingBottom: 25,
     alignItems: "center",
     borderBottomLeftRadius: 30,
     borderBottomRightRadius: 30,
   },
-  profileImageContainer: {
-    marginBottom: 16,
-  },
-  profileImage: {
-    width: 100,
-    height: 100,
-    borderRadius: 50,
-    borderWidth: 4,
-    borderColor: "#FFF",
-  },
-  profileImagePlaceholder: {
-    width: 100,
-    height: 100,
-    borderRadius: 50,
-    backgroundColor: "rgba(255,255,255,0.3)",
-    justifyContent: "center",
-    alignItems: "center",
-    borderWidth: 4,
-    borderColor: "#FFF",
-  },
   premiumBadge: {
-    backgroundColor: "#5936CC",
-    paddingVertical: 4,
-    paddingHorizontal: 10,
-    borderRadius: 20,
+    backgroundColor: "#FFD700",
     borderWidth: 2,
-    borderColor: "#FFFFFF",
-    marginTop: -10,
-    marginBottom: 12,
-  },
-  premiumBadgeText: {
-    fontSize: 10,
-    fontWeight: "700",
-    color: "#FFD700",
-  },
-  freeBadge: {
-    backgroundColor: "#5936CC",
-    paddingVertical: 4,
+    borderColor: "#fff",
     paddingHorizontal: 12,
-    borderRadius: 20,
-    borderWidth: 2,
-    borderColor: "#FFFFFF",
-    marginTop: -10,
-    marginBottom: 12,
+    paddingVertical: 4,
+    borderRadius: 24,
+    marginTop: 12,
   },
-  freeBadgeText: {
-    fontSize: 10,
+  premiumText: {
+    fontSize: 12,
     fontWeight: "700",
-    color: "#FFD700",
+    color: "#1F2937",
   },
   profileName: {
-    fontSize: 24,
-    fontWeight: "700",
+    fontSize: 22,
+    fontWeight: "800",
     color: "#FFF",
-    marginBottom: 4,
+    marginTop: 16,
   },
   profileUsername: {
-    fontSize: 16,
-    color: "rgba(255,255,255,0.9)",
-    marginBottom: 12,
+    fontSize: 14,
+    color: "#E0E0FF",
+    marginTop: 4,
+  },
+  statsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginTop: 20,
+    gap: 20,
+  },
+  statItem: {
+    alignItems: "center",
+  },
+  statNumber: {
+    fontSize: 20,
+    fontWeight: "700",
+    color: "#FFF",
+  },
+  statText: {
+    fontSize: 12,
+    color: "#E0E0FF",
+    marginTop: 4,
+  },
+  statDivider: {
+    width: 1,
+    height: 30,
+    backgroundColor: "rgba(255, 255, 255, 0.3)",
   },
   locationContainer: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
-    marginBottom: 16,
+    gap: 6,
+    marginTop: 12,
   },
   locationText: {
     fontSize: 14,
-    color: "rgba(255,255,255,0.9)",
+    color: "#FFF",
   },
-  headToHeadButton: {
+  actionButtons: {
+    flexDirection: "row",
+    gap: 6,
+    marginTop: 20,
+  },
+  followButton: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    backgroundColor: "#efefefff",
-    paddingHorizontal: 18,
-    paddingVertical: 12,
-    borderRadius: 24,
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.4)",
-    marginTop: 8,
-    marginBottom: 12,
+    gap: 4,
+    backgroundColor: "rgba(255, 255, 255, 0.2)",
+    paddingHorizontal: 15,
+    paddingVertical: 10,
+    borderRadius: 20,
   },
-  headToHeadButtonText: {
-    color: "#747474ff",
-    fontSize: 16,
+  followingButton: {
+    backgroundColor: "#FFF",
+  },
+  followButtonText: {
+    fontSize: 14,
     fontWeight: "600",
+    color: "#FFF",
+  },
+  followingButtonText: {
+    color: "#6D4AFF",
   },
   whatsappButton: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    gap: 4,
     backgroundColor: "#25D366",
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    borderRadius: 25,
+    paddingHorizontal: 15,
+    paddingVertical: 10,
+    borderRadius: 20,
   },
-  whatsappText: {
-    color: "#FFF",
-    fontSize: 16,
+  whatsappButtonText: {
+    fontSize: 14,
     fontWeight: "600",
+    color: "#FFF",
+  },
+  confrontoButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: "rgba(255, 255, 255, 0.2)",
+    paddingHorizontal: 15,
+    paddingVertical: 10,
+    borderRadius: 20,
+  },
+  confrontoButtonText: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: "#FFF",
+  },
+  headToHeadButton: {
+    backgroundColor: "#F5F0FF",
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 20,
+  },
+  headToHeadButtonText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#6D4AFF",
   },
   xpContainer: {
     flexDirection: "row",
@@ -773,7 +1131,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   xpValue: {
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: "700",
     color: "#1F2937",
     marginTop: 8,
@@ -783,205 +1141,162 @@ const styles = StyleSheet.create({
     color: "#6B7280",
     marginTop: 4,
   },
-  section: {
-    paddingHorizontal: 20,
-    paddingVertical: 20,
-  },
-  sectionTitle: {
-    fontSize: 18,
-    fontWeight: "700",
-    color: "#1F2937",
-    marginBottom: 16,
-  },
-  infoCard: {
+  sectionCard: {
     backgroundColor: "#FFF",
-    padding: 16,
-    borderRadius: 12,
+    marginHorizontal: 20,
+    marginTop: 20,
+    borderRadius: 20,
+    padding: 20,
     shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-    elevation: 2,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  cardTitle: {
+    fontSize: 20,
+    fontWeight: "800",
+    color: "#6D4AFF",
+    textAlign: "center",
+    marginBottom: 20,
   },
   infoRow: {
     flexDirection: "row",
     justifyContent: "space-between",
-    paddingVertical: 8,
+    paddingVertical: 12,
     borderBottomWidth: 1,
     borderBottomColor: "#F3F4F6",
   },
   infoLabel: {
     fontSize: 14,
     color: "#6B7280",
-    fontWeight: "600",
+    fontWeight: "500",
   },
   infoValue: {
     fontSize: 14,
     color: "#1F2937",
+    fontWeight: "600",
   },
-  filtrosContainer: {
+  sectionHeaderContainer: {
     flexDirection: "row",
-    gap: 8,
+    justifyContent: "center", // ✅ CENTRALIZADO
+    alignItems: "center",
     marginBottom: 16,
   },
-  filtroButton: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
+  tipoJogoContainer: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  tipoJogoButton: {
+    paddingHorizontal: 14, // ✅ AUMENTADO (era 12)
+    paddingVertical: 7, // ✅ AUMENTADO (era 6)
     borderRadius: 20,
     backgroundColor: "#F3F4F6",
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
   },
-  filtroButtonActive: {
+  tipoJogoButtonActive: {
     backgroundColor: "#6D4AFF",
+    borderColor: "#6D4AFF",
   },
-  filtroButtonText: {
-    fontSize: 14,
+  tipoJogoText: {
+    fontSize: 11, // ✅ AUMENTADO (era 10)
     fontWeight: "600",
     color: "#6B7280",
   },
-  filtroButtonTextActive: {
+  tipoJogoTextActive: {
     color: "#FFF",
   },
-  statsGrid: {
+  filterContainer: {
+    flexDirection: "row",
+    gap: 6,
+    marginBottom: 20, // ✅ AUMENTADO (era 16)
+    flexWrap: "wrap",
+    justifyContent: "center", // ✅ CENTRALIZADO
+  },
+  filterButton: {
+    paddingHorizontal: 10, // ✅ AUMENTADO (era 12)
+    paddingVertical: 8, // ✅ AUMENTADO (era 8)
+    borderRadius: 24,
+    backgroundColor: "#F3F4F6",
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+  },
+  filterButtonActive: {
+    backgroundColor: "#6D4AFF",
+    borderColor: "#6D4AFF",
+  },
+  filterButtonText: {
+    fontSize: 11, // ✅ AUMENTADO (era 10)
+    fontWeight: "600",
+    color: "#6B7280",
+  },
+  filterButtonTextActive: {
+    color: "#FFF",
+  },
+  statsContainer: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 12,
-  },
-  statsRow: {
-    flexDirection: "row",
-    gap: 12,
-    marginBottom: 12,
   },
   statCard: {
     flex: 1,
+    minWidth: "40%",
     backgroundColor: "#FFF",
-    padding: 16,
-    borderRadius: 12,
+    padding: 20, // ✅ AUMENTADO (era 16)
+    borderRadius: 18,
     alignItems: "center",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-    elevation: 2,
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
   },
   statValue: {
-    fontSize: 24,
+    fontSize: 20, // ✅ AUMENTADO (era 18)
     fontWeight: "700",
     color: "#6D4AFF",
-    marginBottom: 4,
   },
   statLabel: {
-    fontSize: 12,
+    fontSize: 11, // ✅ AUMENTADO (era 10)
+    fontWeight: "700",
     color: "#6B7280",
-    textAlign: "center",
-  },
-  badgesContainer: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 12,
+    marginTop: 8,
+    textAlign: "center", // ✅ CENTRALIZADO
   },
   badgeCard: {
-    width: (width - 52) / 2,
     backgroundColor: "#FFF",
-    padding: 16,
+    padding: 20,
     borderRadius: 12,
     alignItems: "center",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-    elevation: 2,
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
   },
   badgeTitle: {
     fontSize: 14,
-    fontWeight: "600",
+    fontWeight: "700",
     color: "#1F2937",
-    marginTop: 8,
-    textAlign: "center",
+    marginTop: 12,
   },
   badgeDescription: {
     fontSize: 12,
     color: "#6B7280",
-    marginTop: 4,
+    marginTop: 6,
     textAlign: "center",
   },
-  matchCard: {
-    backgroundColor: "#FFF",
-    padding: 16,
-    borderRadius: 12,
-    marginBottom: 12,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-    elevation: 2,
-  },
-  cardHeader: {
+  pagination: {
     flexDirection: "row",
-    justifyContent: "space-between",
+    justifyContent: "center",
     alignItems: "center",
-    marginBottom: 16,
+    gap: 8,
+    marginTop: 16,
   },
-  tipoBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
+  paginationDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: "#D1D5DB",
   },
-  tipoBadgeTexto: {
-    fontSize: 10,
-    fontWeight: "700",
-    color: "#FFF",
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
-  },
-  fraseContainer: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "center",
-    marginBottom: 12,
-  },
-  nomeVencedor: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: "#6D4AFF",
-  },
-  textoVenceu: {
-    fontSize: 15,
-    color: "#6B7280",
-  },
-  nomePerdedor: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: "#494a4dff",
-  },
-  textoPor: {
-    fontSize: 15,
-    color: "#6B7280",
-  },
-  placar: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: "#6D4AFF",
-  },
-  headToHeadText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#6B7280",
-  },
-  infoContainer: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 12,
-  },
-  infoItem: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-  },
-  infoTexto: {
-    fontSize: 12,
-    color: "#9CA3AF",
+  paginationDotActive: {
+    width: 24,
+    backgroundColor: "#6D4AFF",
   },
 });

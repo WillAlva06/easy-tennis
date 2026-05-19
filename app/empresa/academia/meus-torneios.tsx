@@ -1,15 +1,16 @@
+// app/empresa/academia/meus-torneios.tsx
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   RefreshControl,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
-  Alert,
 } from "react-native";
 import AppHeader from "../../../components/AppHeader";
 import { useAuth } from "../../../context/AuthContext";
@@ -33,6 +34,8 @@ interface Torneio {
     data_fim_inscricoes?: string;
   };
   created_at: string;
+  // campos calculados
+  total_inscritos?: number;
 }
 
 export default function MeusTorneiosScreen() {
@@ -52,7 +55,6 @@ export default function MeusTorneiosScreen() {
     }
 
     try {
-      // Buscar empresa do usuário
       const { data: empresa } = await supabase
         .from("empresas")
         .select("id")
@@ -71,11 +73,21 @@ export default function MeusTorneiosScreen() {
         .eq("empresa_id", empresa.id)
         .order("created_at", { ascending: false });
 
-      if (error) {
-        return;
-      }
+      if (error) return;
 
-      setTorneios(data || []);
+      // Buscar contagem de inscritos para cada torneio
+      const torneiosComInscritos = await Promise.all(
+        (data || []).map(async (t) => {
+          const { count } = await supabase
+            .from("torneio_inscricoes")
+            .select("id", { count: "exact", head: true })
+            .eq("torneio_id", t.id)
+            .eq("status", "aprovada");
+          return { ...t, total_inscritos: count ?? 0 };
+        })
+      );
+
+      setTorneios(torneiosComInscritos);
     } catch (err) {
     } finally {
       setLoading(false);
@@ -89,52 +101,48 @@ export default function MeusTorneiosScreen() {
   }
 
   function formatDate(dateString: string) {
-    const date = new Date(dateString);
-    const day = date.getDate().toString().padStart(2, "0");
-    const month = (date.getMonth() + 1).toString().padStart(2, "0");
-    const year = date.getFullYear();
-    return `${day}/${month}/${year}`;
+    if (!dateString) return "--";
+    // Pegar apenas a parte da data (YYYY-MM-DD) para evitar conversão de fuso
+    const parts = dateString.substring(0, 10).split("-");
+    const day = parts[2];
+    const month = parts[1];
+    return `${day}/${month}`;
   }
 
-  function getStatusColor(status: string) {
-    switch (status) {
-      case "aberto":
-        return "#27C46E";
-      case "em_andamento":
-        return "#FFB800";
-      case "finalizado":
-        return "#999";
-      case "cancelado":
-        return "#FF6B6B";
-      default:
-        return "#999";
-    }
+  function getStatusTorneio(item: Torneio): { label: string; color: string } {
+    const agora = new Date();
+    const inicio = new Date(item.data_inicio);
+    const fim = new Date(item.data_fim);
+
+    if (item.status === "cancelado") return { label: "Cancelado", color: "#FF6B6B" };
+    if (item.status === "finalizado" || agora > fim) return { label: "Finalizado", color: "#9CA3AF" };
+    if (item.status === "em_andamento" || (agora >= inicio && agora <= fim))
+      return { label: "Em Andamento", color: "#F59E0B" };
+
+    return { label: "Em Breve", color: "#3B82F6" };
   }
 
-  function getStatusLabel(status: string) {
-    switch (status) {
-      case "aberto":
-        return "Aberto";
-      case "em_andamento":
-        return "Em Andamento";
-      case "finalizado":
-        return "Finalizado";
-      case "cancelado":
-        return "Cancelado";
-      default:
-        return status;
-    }
+  function getStatusInscricoes(item: Torneio): { label: string; color: string } {
+    const agora = new Date();
+    const inicioInsc = item.config?.data_inicio_inscricoes
+      ? new Date(item.config.data_inicio_inscricoes)
+      : null;
+    const fimInsc = item.config?.data_fim_inscricoes
+      ? new Date(item.config.data_fim_inscricoes)
+      : null;
+
+    if (!item.inscricoes_abertas) return { label: "Inscrições Fechadas", color: "#FF6B6B" };
+    if (inicioInsc && agora < inicioInsc) return { label: "Inscrições em Breve", color: "#3B82F6" };
+    if (fimInsc && agora > fimInsc) return { label: "Inscrições Encerradas", color: "#9CA3AF" };
+    return { label: "Inscrições Abertas", color: "#27C46E" };
   }
 
   async function handleDeleteTorneio(torneioId: string, torneioNome: string) {
     Alert.alert(
       "Excluir Torneio",
-      `Tem certeza que deseja excluir o torneio "${torneioNome}"? Esta ação não pode ser desfeita.`,
+      `Tem certeza que deseja excluir "${torneioNome}"? Esta ação não pode ser desfeita.`,
       [
-        {
-          text: "Cancelar",
-          style: "cancel",
-        },
+        { text: "Cancelar", style: "cancel" },
         {
           text: "Excluir",
           style: "destructive",
@@ -144,15 +152,13 @@ export default function MeusTorneiosScreen() {
                 .from("torneios")
                 .delete()
                 .eq("id", torneioId);
-
               if (error) {
                 Alert.alert("Erro", "Não foi possível excluir o torneio.");
                 return;
               }
-
               Alert.alert("Sucesso", "Torneio excluído com sucesso!");
               loadTorneios();
-            } catch (err) {
+            } catch {
               Alert.alert("Erro", "Ocorreu um erro ao excluir o torneio.");
             }
           },
@@ -162,119 +168,128 @@ export default function MeusTorneiosScreen() {
   }
 
   function renderTorneio({ item }: { item: Torneio }) {
+    const statusTorneio = getStatusTorneio(item);
+    const statusInsc = getStatusInscricoes(item);
+    const numCategorias = item.categorias_aceitas?.length ?? 0;
+
     return (
       <View style={styles.card}>
-        {/* Header do Card */}
-        <View style={styles.cardHeader}>
-          <View style={styles.cardHeaderLeft}>
-            <Ionicons name="trophy" size={24} color="#FFB800" />
-            <View style={styles.titleContainer}>
-              <Text style={styles.cardTitle} numberOfLines={1}>
-                {item.nome}
-              </Text>
-              <View style={styles.badgesRow}>
-                <View
-                  style={[
-                    styles.statusBadge,
-                    { backgroundColor: getStatusColor(item.status) },
-                  ]}
-                >
-                  <Text style={styles.statusText}>{getStatusLabel(item.status)}</Text>
-                </View>
-                {item.visibilidade === "privado" && (
-                  <View style={[styles.statusBadge, { backgroundColor: "#7D3CFF" }]}>
-                    <Text style={styles.statusText}>Privado</Text>
-                  </View>
-                )}
-                {item.tipo_inscricao === "por_elo" && (
-                  <View style={[styles.statusBadge, { backgroundColor: "#FF6B6B" }]}>
-                    <Text style={styles.statusText}>Por ELO</Text>
-                  </View>
-                )}
-              </View>
-            </View>
+        {/* Linha de ícone + título */}
+        <View style={styles.cardHeaderRow}>
+          <View style={styles.trophyIcon}>
+            <Ionicons name="trophy" size={20} color="#FFB800" />
           </View>
+          <Text style={styles.cardTitle} numberOfLines={2}>
+            {item.nome}
+          </Text>
         </View>
 
-        {/* Informações do Torneio */}
-        <View style={styles.cardBody}>
-          <View style={styles.infoRow}>
-            <Ionicons name="calendar" size={16} color="#666" />
-            <Text style={styles.infoText}>
-              {formatDate(item.data_inicio)} - {formatDate(item.data_fim)}
-            </Text>
+        {/* Badges: status torneio + inscrições + privacidade + ELO */}
+        <View style={styles.badgesRow}>
+          <View style={[styles.badge, { backgroundColor: statusInsc.color + "22", borderColor: statusInsc.color }]}>
+            <View style={[styles.badgeDot, { backgroundColor: statusInsc.color }]} />
+            <Text style={[styles.badgeText, { color: statusInsc.color }]}>{statusInsc.label}</Text>
           </View>
 
-          {item.config?.data_inicio_inscricoes && item.config?.data_fim_inscricoes && (
-            <View style={styles.infoRow}>
-              <Ionicons name="clipboard" size={16} color="#666" />
-              <Text style={styles.infoText}>
-                Inscrições: {formatDate(item.config.data_inicio_inscricoes)} -{" "}
-                {formatDate(item.config.data_fim_inscricoes)}
-              </Text>
+          <View style={[styles.badge, { backgroundColor: statusTorneio.color + "22", borderColor: statusTorneio.color }]}>
+            <Text style={[styles.badgeText, { color: statusTorneio.color }]}>{statusTorneio.label}</Text>
+          </View>
+
+          {item.visibilidade === "privado" && (
+            <View style={[styles.badge, { backgroundColor: "#7D3CFF22", borderColor: "#7D3CFF" }]}>
+              <Ionicons name="lock-closed" size={10} color="#7D3CFF" />
+              <Text style={[styles.badgeText, { color: "#7D3CFF" }]}>Privado</Text>
             </View>
           )}
 
-          <View style={styles.infoRow}>
-            <Ionicons name="location" size={16} color="#666" />
-            <Text style={styles.infoText}>{item.local}</Text>
-          </View>
-
-          <View style={styles.infoRow}>
-            <Ionicons name="people" size={16} color="#666" />
-            <Text style={styles.infoText}>
-              {item.max_inscritos_por_categoria} vagas por categoria
-            </Text>
-          </View>
-
-          {(item.config?.taxa_inscricao || 0) > 0 && (
-            <View style={styles.infoRow}>
-              <Ionicons name="cash" size={16} color="#666" />
-              <Text style={styles.infoText}>
-                R$ {(item.config?.taxa_inscricao || 0).toFixed(2)}
-              </Text>
+          {item.tipo_inscricao === "por_elo" && (
+            <View style={[styles.badge, { backgroundColor: "#FF6B6B22", borderColor: "#FF6B6B" }]}>
+              <Text style={[styles.badgeText, { color: "#FF6B6B" }]}>Por ELO</Text>
             </View>
           )}
         </View>
 
-        {/* Botões de Ação - Grid 2x3 */}
+        {/* Divisor */}
+        <View style={styles.divider} />
+
+        {/* Informações em grade 2 colunas */}
+        <View style={styles.infoGrid}>
+          <View style={styles.infoItem}>
+            <Ionicons name="calendar-outline" size={14} color="#7D3CFF" />
+            <View>
+              <Text style={styles.infoLabel}>Período</Text>
+              <Text style={styles.infoValue}>
+                {formatDate(item.data_inicio)} – {formatDate(item.data_fim)}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.infoItem}>
+            <Ionicons name="location-outline" size={14} color="#7D3CFF" />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.infoLabel}>Local</Text>
+              <Text style={styles.infoValue} numberOfLines={1}>{item.local || "—"}</Text>
+            </View>
+          </View>
+
+          <View style={styles.infoItem}>
+            <Ionicons name="grid-outline" size={14} color="#7D3CFF" />
+            <View>
+              <Text style={styles.infoLabel}>Categorias</Text>
+              <Text style={styles.infoValue}>{numCategorias}</Text>
+            </View>
+          </View>
+
+          <View style={styles.infoItem}>
+            <Ionicons name="people-outline" size={14} color="#7D3CFF" />
+            <View>
+              <Text style={styles.infoLabel}>Inscritos</Text>
+              <Text style={styles.infoValue}>{item.total_inscritos ?? 0}</Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Botões de Ação */}
         <View style={styles.actionsGrid}>
-          {/* Linha 1 */}
           <View style={styles.actionsRow}>
             <TouchableOpacity
               style={[styles.gridButton, styles.primaryButton]}
               onPress={() =>
-                router.push(
-                  `/empresa/academia/torneio/${item.id}/gerenciar-inscricoes` as any
-                )
+                router.push(`/empresa/academia/torneio/${item.id}/gerenciar-inscricoes` as any)
               }
             >
-              <Ionicons name="people" size={24} color="#FFF" />
+              <Ionicons name="people" size={22} color="#FFF" />
               <Text style={styles.gridButtonText}>Inscrições</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
               style={[styles.gridButton, styles.successButton]}
               onPress={() =>
-                router.push(
-                  `/empresa/academia/torneio/${item.id}/gerenciar-chaves` as any
-                )
+                router.push(`/empresa/academia/torneio/${item.id}/gerenciar-chaves` as any)
               }
             >
-              <Ionicons name="git-network" size={24} color="#FFF" />
+              <Ionicons name="git-network" size={22} color="#FFF" />
               <Text style={styles.gridButtonText}>Chaves</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.gridButton, { backgroundColor: "#0EA5E9" }]}
+              onPress={() =>
+                router.push(`/empresa/academia/torneio/${item.id}/montar-chave-manual` as any)
+              }
+            >
+              <Ionicons name="construct" size={22} color="#FFF" />
+              <Text style={styles.gridButtonText}>Montar Manual</Text>
             </TouchableOpacity>
 
             {item.visibilidade === "privado" ? (
               <TouchableOpacity
                 style={[styles.gridButton, styles.warningButton]}
                 onPress={() =>
-                  router.push(
-                    `/empresa/academia/torneio/${item.id}/gerenciar-solicitacoes` as any
-                  )
+                  router.push(`/empresa/academia/torneio/${item.id}/gerenciar-solicitacoes` as any)
                 }
               >
-                <Ionicons name="mail" size={24} color="#FFF" />
+                <Ionicons name="mail" size={22} color="#FFF" />
                 <Text style={styles.gridButtonText}>Solicitações</Text>
               </TouchableOpacity>
             ) : (
@@ -282,7 +297,6 @@ export default function MeusTorneiosScreen() {
             )}
           </View>
 
-          {/* Linha 2 */}
           <View style={styles.actionsRow}>
             <TouchableOpacity
               style={[styles.gridButton, styles.secondaryButton]}
@@ -290,27 +304,23 @@ export default function MeusTorneiosScreen() {
                 router.push(`/empresa/academia/editar-torneio/${item.id}` as any)
               }
             >
-              <Ionicons name="create" size={24} color="#7D3CFF" />
-              <Text style={[styles.gridButtonText, { color: "#7D3CFF" }]}>
-                Editar
-              </Text>
+              <Ionicons name="create" size={22} color="#7D3CFF" />
+              <Text style={[styles.gridButtonText, { color: "#7D3CFF" }]}>Editar</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
               style={[styles.gridButton, styles.secondaryButton]}
               onPress={() => router.push(`/torneios/${item.id}` as any)}
             >
-              <Ionicons name="eye" size={24} color="#7D3CFF" />
-              <Text style={[styles.gridButtonText, { color: "#7D3CFF" }]}>
-                Visualizar
-              </Text>
+              <Ionicons name="eye" size={22} color="#7D3CFF" />
+              <Text style={[styles.gridButtonText, { color: "#7D3CFF" }]}>Visualizar</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
               style={[styles.gridButton, styles.dangerButton]}
               onPress={() => handleDeleteTorneio(item.id, item.nome)}
             >
-              <Ionicons name="trash" size={24} color="#FFF" />
+              <Ionicons name="trash" size={22} color="#FFF" />
               <Text style={styles.gridButtonText}>Excluir</Text>
             </TouchableOpacity>
           </View>
@@ -332,7 +342,7 @@ export default function MeusTorneiosScreen() {
 
   return (
     <View style={styles.container}>
-      <AppHeader title="Meus Torneios" subtitle="Gerenciar torneios" showBack />
+      <AppHeader title="Meus Torneios" subtitle="Gerenciar torneios" showBack={true} />
 
       {torneios.length === 0 ? (
         <View style={styles.emptyContainer}>
@@ -361,7 +371,6 @@ export default function MeusTorneiosScreen() {
         />
       )}
 
-      {/* FAB - Floating Action Button */}
       {torneios.length > 0 && (
         <TouchableOpacity
           style={styles.fab}
@@ -369,7 +378,8 @@ export default function MeusTorneiosScreen() {
         >
           <Ionicons name="add" size={32} color="#FFF" />
         </TouchableOpacity>
-      )}    </View>
+      )}
+    </View>
   );
 }
 
@@ -384,7 +394,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   listContent: {
-    padding: 20,
+    padding: 16,
+    paddingBottom: 100,
   },
   card: {
     backgroundColor: "#FFF",
@@ -392,117 +403,116 @@ const styles = StyleSheet.create({
     padding: 16,
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: "#E0E0E0",
+    borderColor: "#E8E8E8",
     shadowColor: "#000",
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
+    shadowOpacity: 0.06,
     shadowRadius: 8,
     elevation: 3,
   },
-  cardHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "flex-start",
-    marginBottom: 12,
-  },
-  cardHeaderLeft: {
+  cardHeaderRow: {
     flexDirection: "row",
     alignItems: "flex-start",
-    gap: 12,
-    flex: 1,
+    gap: 10,
+    marginBottom: 10,
   },
-  titleContainer: {
-    flex: 1,
-    gap: 6,
+  trophyIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: "#FFF9E6",
+    justifyContent: "center",
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: "#FFE082",
   },
   cardTitle: {
+    flex: 1,
     fontSize: 16,
     fontWeight: "700",
-    color: "#333",
+    color: "#111827",
+    lineHeight: 22,
   },
   badgesRow: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 6,
+    marginBottom: 12,
   },
-  statusBadge: {
-    paddingHorizontal: 10,
+  badge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 8,
     paddingVertical: 4,
-    borderRadius: 12,
+    borderRadius: 20,
+    borderWidth: 1,
   },
-  statusText: {
-    color: "#FFF",
+  badgeDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  badgeText: {
     fontSize: 11,
     fontWeight: "600",
   },
-  cardBody: {
-    gap: 8,
+  divider: {
+    height: 1,
+    backgroundColor: "#F3F4F6",
     marginBottom: 12,
   },
-  infoRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  infoText: {
-    fontSize: 13,
-    color: "#666",
-    flex: 1,
-  },
-  cardFooter: {
-    borderTopWidth: 1,
-    borderTopColor: "#F0F0F0",
-    paddingTop: 12,
-    marginBottom: 12,
-  },
-  categoriasList: {
+  infoGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
+    gap: 12,
+    marginBottom: 14,
+  },
+  infoItem: {
+    flexDirection: "row",
+    alignItems: "flex-start",
     gap: 6,
-    alignItems: "center",
+    width: "46%",
   },
-  categoriaChip: {
-    backgroundColor: "#E8E0FF",
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
+  infoLabel: {
+    fontSize: 10,
+    color: "#9CA3AF",
+    fontWeight: "500",
+    textTransform: "uppercase",
+    letterSpacing: 0.5,
   },
-  categoriaText: {
-    fontSize: 11,
-    color: "#7D3CFF",
+  infoValue: {
+    fontSize: 13,
+    color: "#111827",
     fontWeight: "600",
-  },
-  moreText: {
-    fontSize: 11,
-    color: "#999",
-    fontWeight: "600",
+    marginTop: 1,
   },
   actionsGrid: {
-    gap: 10,
+    gap: 8,
     borderTopWidth: 1,
-    borderTopColor: "#F0F0F0",
-    paddingTop: 16,
+    borderTopColor: "#F3F4F6",
+    paddingTop: 14,
   },
   actionsRow: {
     flexDirection: "row",
-    gap: 10,
+    gap: 8,
   },
   gridButton: {
     flex: 1,
     flexDirection: "column",
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: 14,
-    paddingHorizontal: 8,
+    paddingVertical: 12,
+    paddingHorizontal: 6,
     borderRadius: 12,
-    gap: 6,
-    minHeight: 70,
+    gap: 5,
+    minHeight: 64,
   },
   gridButtonEmpty: {
     flex: 1,
   },
   gridButtonText: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: "600",
     color: "#FFF",
     textAlign: "center",
@@ -518,6 +528,8 @@ const styles = StyleSheet.create({
   },
   secondaryButton: {
     backgroundColor: "#F0EBFF",
+    borderWidth: 1,
+    borderColor: "#DDD6FE",
   },
   dangerButton: {
     backgroundColor: "#FF6B6B",

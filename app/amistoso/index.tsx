@@ -74,7 +74,7 @@ export default function AmistososScreen() {
           *,
           profiles!amistosos_creator_id_fkey (
             name,
-            category,
+            categoria,
             telefone
           )
         `)
@@ -96,7 +96,7 @@ export default function AmistososScreen() {
         descricao: a.descricao,
         status: a.status,
         creator_name: a.profiles?.name || "Usuário",
-        creator_category: a.profiles?.category || "Sem categoria",
+        creator_category: a.profiles?.categoria || "Sem categoria",
         creator_telefone: a.profiles?.telefone || null,
         created_at: a.created_at,
       }));
@@ -253,7 +253,7 @@ export default function AmistososScreen() {
 
     const telefone = amistoso.creator_telefone.replace(/\D/g, "");
     const mensagem = encodeURIComponent(
-      `Olá ${amistoso.creator_name}! Aceitei seu convite para jogar tênis. Vamos combinar os detalhes?`
+      `Olá, ${amistoso.creator_name}! Aceitei seu convite para jogar tênis. Vamos combinar os detalhes?`
     );
     const url = `https://wa.me/55${telefone}?text=${mensagem}`;
 

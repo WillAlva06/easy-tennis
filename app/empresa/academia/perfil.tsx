@@ -17,6 +17,7 @@ import {
 import AppHeader from "../../../components/AppHeader";
 import { supabase } from "../../../lib/supabase";
 import { uploadImage } from "../../../lib/uploadImage";
+import { geocodeAddress } from "../../../lib/geocoding";
 
 export default function PerfilAcademiaScreen() {
   const [loading, setLoading] = useState(true);
@@ -27,12 +28,18 @@ export default function PerfilAcademiaScreen() {
   const [nome, setNome] = useState("");
   const [descricao, setDescricao] = useState("");
   const [endereco, setEndereco] = useState("");
+  const [cidade, setCidade] = useState("");
+  const [estado, setEstado] = useState("");
+  const [latitude, setLatitude] = useState<number | null>(null);
+  const [longitude, setLongitude] = useState<number | null>(null);
   const [telefone, setTelefone] = useState("");
   const [whatsapp, setWhatsapp] = useState("");
   const [horarioFuncionamento, setHorarioFuncionamento] = useState("");
   const [instagram, setInstagram] = useState("");
   const [facebook, setFacebook] = useState("");
   const [siteUrl, setSiteUrl] = useState("");
+  const [chavePix, setChavePix] = useState("");
+  const [geocodificando, setGeocodificando] = useState(false);
   
   // Fotos
   const [fotoPrincipal, setFotoPrincipal] = useState("");
@@ -69,12 +76,17 @@ export default function PerfilAcademiaScreen() {
         setNome(data.name || "");
         setDescricao(data.descricao || "");
         setEndereco(data.endereco || "");
+        setCidade(data.city || "");
+        setEstado(data.state || "");
+        setLatitude(data.latitude || null);
+        setLongitude(data.longitude || null);
         setTelefone(data.telefone || "");
         setWhatsapp(data.whatsapp || "");
         setHorarioFuncionamento(data.horario_funcionamento || "");
         setInstagram(data.instagram || "");
         setFacebook(data.facebook || "");
         setSiteUrl(data.site_url || "");
+        setChavePix(data.chave_pix || "");
         setFotoPrincipal(data.foto_url || "");
         setFotosGaleria(data.fotos_galeria || []);
       }
@@ -109,12 +121,17 @@ export default function PerfilAcademiaScreen() {
         name: nome.trim(),
         descricao: descricao.trim(),
         endereco: endereco.trim(),
+        city: cidade.trim(),
+        state: estado.trim(),
+        latitude: latitude,
+        longitude: longitude,
         telefone: telefone.trim(),
         whatsapp: whatsapp.trim(),
         horario_funcionamento: horarioFuncionamento.trim(),
         instagram: instagram.trim(),
         facebook: facebook.trim(),
         site_url: siteUrl.trim(),
+        chave_pix: chavePix.trim() || null,
         foto_url: fotoPrincipalUrl,
         fotos_galeria: fotosGaleriaUrls,
         updated_at: new Date().toISOString(),
@@ -252,6 +269,33 @@ export default function PerfilAcademiaScreen() {
     );
   }
 
+  async function geocodificarEndereco() {
+    if (!endereco.trim() || !cidade.trim() || !estado.trim()) {
+      Alert.alert("Atenção", "Preencha endereço, cidade e estado antes de geocodificar");
+      return;
+    }
+
+    try {
+      setGeocodificando(true);
+      const resultado = await geocodeAddress(endereco, cidade, estado);
+      
+      if (resultado) {
+        setLatitude(resultado.latitude);
+        setLongitude(resultado.longitude);
+        Alert.alert(
+          "Sucesso",
+          `Coordenadas encontradas!\nLatitude: ${resultado.latitude.toFixed(6)}\nLongitude: ${resultado.longitude.toFixed(6)}`
+        );
+      } else {
+        Alert.alert("Erro", "Não foi possível encontrar as coordenadas para este endereço");
+      }
+    } catch (error: any) {
+      Alert.alert("Erro", "Erro ao geocodificar endereço");
+    } finally {
+      setGeocodificando(false);
+    }
+  }
+
   if (loading) {
     return (
       <View style={styles.container}>
@@ -376,6 +420,50 @@ export default function PerfilAcademiaScreen() {
           </View>
 
           <View style={styles.inputGroup}>
+            <Text style={styles.label}>Cidade</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="Ex: Rio de Janeiro"
+              value={cidade}
+              onChangeText={setCidade}
+            />
+          </View>
+
+          <View style={styles.inputGroup}>
+            <Text style={styles.label}>Estado</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="Ex: RJ"
+              value={estado}
+              onChangeText={setEstado}
+              maxLength={2}
+            />
+          </View>
+
+          <TouchableOpacity
+            style={[styles.botaoGeocod, geocodificando && styles.botaoGeocodDisabled]}
+            onPress={geocodificarEndereco}
+            disabled={geocodificando}
+          >
+            {geocodificando ? (
+              <ActivityIndicator color="#FFF" />
+            ) : (
+              <>
+                <Ionicons name="location" size={18} color="#FFF" />
+                <Text style={styles.botaoGeocodText}>Geocodificar Endereco</Text>
+              </>
+            )}
+          </TouchableOpacity>
+
+          {latitude && longitude && (
+            <View style={styles.coordenadas}>
+              <Text style={styles.coordenadasText}>
+                Lat: {latitude.toFixed(6)} | Lon: {longitude.toFixed(6)}
+              </Text>
+            </View>
+          )}
+
+          <View style={styles.inputGroup}>
             <Text style={styles.label}>Telefone</Text>
             <TextInput
               style={styles.input}
@@ -440,6 +528,22 @@ export default function PerfilAcademiaScreen() {
               value={siteUrl}
               onChangeText={setSiteUrl}
               keyboardType="url"
+            />
+          </View>
+        </View>
+
+        {/* Pagamentos */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Pagamentos</Text>
+          <View style={styles.inputGroup}>
+            <Text style={styles.label}>Cadastre sua chave PIX</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="CPF, Email, Telefone ou Chave Aleatória"
+              value={chavePix}
+              onChangeText={setChavePix}
+              autoCapitalize="none"
+              maxLength={150}
             />
           </View>
         </View>
@@ -598,5 +702,38 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: "700",
     color: "#FFF",
+  },
+  botaoGeocod: {
+    backgroundColor: "#10B981",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingVertical: 12,
+    borderRadius: 8,
+    marginTop: 8,
+    marginBottom: 8,
+  },
+  botaoGeocodDisabled: {
+    opacity: 0.6,
+  },
+  botaoGeocodText: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: "#FFF",
+  },
+  coordenadas: {
+    backgroundColor: "#ECFDF5",
+    borderLeftWidth: 4,
+    borderLeftColor: "#10B981",
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 6,
+    marginBottom: 12,
+  },
+  coordenadasText: {
+    fontSize: 12,
+    color: "#047857",
+    fontWeight: "600",
   },
 });

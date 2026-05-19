@@ -13,7 +13,8 @@ import {
 } from "react-native";
 import AppHeader from "../../components/AppHeader";
 import { supabase } from "../../lib/supabase";
-import BottomTabBar from '@/components/BottomTabBar';
+import BottomTabBar from "@/components/BottomTabBar";
+import type { RealtimeChannel } from "@supabase/supabase-js";
 
 interface Noticia {
   id: string;
@@ -23,6 +24,9 @@ interface Noticia {
   imagem_url: string | null;
   autor: string | null;
   fonte: string | null;
+  fonte_url: string | null;
+  url_original: string | null;
+  categoria: string | null;
   data_publicacao: string;
 }
 
@@ -30,24 +34,58 @@ export default function NoticiasScreen() {
   const [noticias, setNoticias] = useState<Noticia[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [realtimeChannel, setRealtimeChannel] = useState<RealtimeChannel | null>(null);
 
   useEffect(() => {
     loadNoticias();
+    setupRealtime();
+
+    return () => {
+      // Cleanup: remover subscription quando componente desmontar
+      if (realtimeChannel) {
+        supabase.removeChannel(realtimeChannel);
+      }
+    };
   }, []);
+
+  // ✅ REALTIME: Atualiza automaticamente quando há mudanças
+  function setupRealtime() {
+    const channel = supabase
+      .channel("noticias-changes")
+      .on(
+        "postgres_changes",
+        {
+          event: "*", // INSERT, UPDATE, DELETE
+          schema: "public",
+          table: "noticias",
+        },
+        (payload) => {
+          console.log("📰 Notícia atualizada em tempo real!", payload);
+          // Recarregar notícias quando houver mudança
+          loadNoticias();
+        }
+      )
+      .subscribe();
+
+    setRealtimeChannel(channel);
+  }
 
   async function loadNoticias() {
     try {
       const { data, error } = await supabase
         .from("noticias")
         .select("*")
-        .order("data_publicacao", { ascending: false });
+        .order("data_publicacao", { ascending: false })
+        .limit(50);
 
       if (error) {
+        console.error("Erro ao carregar notícias:", error);
         return;
       }
 
       setNoticias(data || []);
     } catch (error) {
+      console.error("Erro ao carregar notícias:", error);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -73,17 +111,44 @@ export default function NoticiasScreen() {
     });
   }
 
+  function getCategoriaColor(categoria: string | null): string {
+    switch (categoria) {
+      case "ATP":
+        return "#0B7C98";
+      case "WTA":
+        return "#880E70";
+      case "ITF":
+        return "#FF6B35";
+      default:
+        return "#6D4AFF";
+    }
+  }
+
   function renderNoticia({ item }: { item: Noticia }) {
     return (
       <TouchableOpacity
         style={styles.card}
-        onPress={() => router.push(`/noticias/${item.id}` as any)}
+        onPress={() => {
+          router.push(`/noticias/${item.id}` as any);
+        }}
       >
         {item.imagem_url && (
           <Image source={{ uri: item.imagem_url }} style={styles.image} />
         )}
 
         <View style={styles.content}>
+          {/* Badge de Categoria */}
+          {item.categoria && item.categoria !== "Geral" && (
+            <View
+              style={[
+                styles.categoriaBadge,
+                { backgroundColor: getCategoriaColor(item.categoria) },
+              ]}
+            >
+              <Text style={styles.categoriaText}>{item.categoria}</Text>
+            </View>
+          )}
+
           <Text style={styles.titulo} numberOfLines={2}>
             {item.titulo}
           </Text>
@@ -137,7 +202,7 @@ export default function NoticiasScreen() {
     <View style={styles.container}>
       <AppHeader
         title="Notícias"
-        subtitle="Fique por dentro do mundo do tênis"
+        subtitle="Fique por dentro de tudo do tennis"
         showBack
       />
 
@@ -158,7 +223,12 @@ export default function NoticiasScreen() {
         ListEmptyComponent={
           <View style={styles.emptyContainer}>
             <Ionicons name="newspaper-outline" size={64} color="#CCC" />
-            <Text style={styles.emptyText}>Nenhuma notícia disponível</Text>
+            <Text style={styles.emptyText}>
+              Nenhuma notícia disponível
+            </Text>
+            <Text style={styles.emptySubtext}>
+              Puxe para baixo para atualizar
+            </Text>
           </View>
         }
       />
@@ -199,6 +269,19 @@ const styles = StyleSheet.create({
   content: {
     padding: 16,
   },
+  categoriaBadge: {
+    alignSelf: "flex-start",
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+    marginBottom: 8,
+  },
+  categoriaText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#FFF",
+    textTransform: "uppercase",
+  },
   titulo: {
     fontSize: 18,
     fontWeight: "700",
@@ -238,5 +321,11 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: "#999",
     marginTop: 16,
+    fontWeight: "600",
+  },
+  emptySubtext: {
+    fontSize: 14,
+    color: "#CCC",
+    marginTop: 8,
   },
 });

@@ -71,7 +71,7 @@ export default function GestaoHorariosScreen() {
       const { data: quadrasData, error: quadrasError } = await supabase
         .from("quadras")
         .select("id, nome")
-        .eq("empresa_id", user.id)
+        .eq("academia_id", user.id)
         .eq("ativa", true)
         .order("nome");
 
@@ -84,9 +84,9 @@ export default function GestaoHorariosScreen() {
         .from("bloqueios_horarios")
         .select(`
           *,
-          quadras!inner(nome, empresa_id)
+          quadras!inner(nome, academia_id)
         `)
-        .eq("quadras.empresa_id", user.id)
+        .eq("quadras.academia_id", user.id)
         .gte("data", hoje)
         .order("data")
         .order("horario");

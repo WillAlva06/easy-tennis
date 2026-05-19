@@ -41,24 +41,35 @@ type Partida = {
   status: string;
   placar: string | null;
   vencedor_id: string | null;
+  torneios?: {
+    nome: string;
+  };
 };
+
+// ── Formata categoria removendo underscores e capitalizando ──────────────────
+function formatarCategoria(categoria: string): string {
+  if (!categoria) return "";
+  return categoria
+    .split("_")
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .join(" ");
+}
 
 export default function AdicionarPartidaTorneioScreen() {
   const router = useRouter();
-  const { id: torneioId, partidaId } = useLocalSearchParams();
+  const { id: torneioId, partida: partidaIdParam } = useLocalSearchParams();
   const { user } = useAuth();
+
+  const partidaId = Array.isArray(partidaIdParam) ? partidaIdParam[0] : partidaIdParam;
 
   const [loading, setLoading] = useState(true);
   const [partida, setPartida] = useState<Partida | null>(null);
 
-  // Formato do jogo
   const [gameFormat, setGameFormat] = useState<GameFormat>("melhor_de_3");
 
-  // Data da partida
   const [matchDate, setMatchDate] = useState(new Date());
   const [showDatePicker, setShowDatePicker] = useState(false);
 
-  // Placar
   const [mySet1, setMySet1] = useState("");
   const [opponentSet1, setOpponentSet1] = useState("");
   const [mySet1Tiebreak, setMySet1Tiebreak] = useState("");
@@ -74,12 +85,9 @@ export default function AdicionarPartidaTorneioScreen() {
   const [myMatchTiebreak, setMyMatchTiebreak] = useState("");
   const [opponentMatchTiebreak, setOpponentMatchTiebreak] = useState("");
 
-  // Observações
-  const [notes, setNotes] = useState("");
-
   useEffect(() => {
     loadPartida();
-  }, [partidaId]);
+  }, [partidaId, router]);
 
   async function loadPartida() {
     try {
@@ -94,7 +102,7 @@ export default function AdicionarPartidaTorneioScreen() {
       const { data, error } = await supabase
         .from("partidas_torneio")
         .select("*")
-        .eq("id", partidaId)
+        .eq("id", partidaId as string)
         .single();
 
       if (error) throw error;
@@ -107,12 +115,10 @@ export default function AdicionarPartidaTorneioScreen() {
 
       setPartida(data);
 
-      // Se já tem placar, preenche os campos
       if (data.placar) {
         preencherPlacarExistente(data.placar);
       }
 
-      // Define data da partida
       if (data.data_hora) {
         setMatchDate(new Date(data.data_hora));
       }
@@ -125,15 +131,12 @@ export default function AdicionarPartidaTorneioScreen() {
   }
 
   function preencherPlacarExistente(placar: string) {
-    // Exemplo: "6-4, 7-6 (7-5)"
     const sets = placar.split(", ");
-    
+
     if (sets[0]) {
       const [s1p1, s1p2] = sets[0].split("-");
       setMySet1(s1p1);
       setOpponentSet1(s1p2?.split(" ")[0] || s1p2);
-      
-      // Verifica tiebreak
       const tiebreakMatch = sets[0].match(/\((\d+)-(\d+)\)/);
       if (tiebreakMatch) {
         setMySet1Tiebreak(tiebreakMatch[1]);
@@ -145,7 +148,6 @@ export default function AdicionarPartidaTorneioScreen() {
       const [s2p1, s2p2] = sets[1].split("-");
       setMySet2(s2p1);
       setOpponentSet2(s2p2?.split(" ")[0] || s2p2);
-      
       const tiebreakMatch = sets[1].match(/\((\d+)-(\d+)\)/);
       if (tiebreakMatch) {
         setMySet2Tiebreak(tiebreakMatch[1]);
@@ -193,7 +195,6 @@ export default function AdicionarPartidaTorneioScreen() {
       else opponentSets++;
 
       if (mySets === 1 && opponentSets === 1) {
-        // Match tiebreak
         if (parseInt(myMatchTiebreak) > parseInt(opponentMatchTiebreak)) return "Você";
         if (parseInt(opponentMatchTiebreak) > parseInt(myMatchTiebreak)) return "Adversário";
       } else {
@@ -208,10 +209,20 @@ export default function AdicionarPartidaTorneioScreen() {
   async function validateAndSubmit() {
     if (!partida) return;
 
-    // Validação por formato
+    // ✅ VALIDAÇÃO DE TIEBREAK - Só permite tiebreak para 7-6 ou 6-7
     if (gameFormat === "melhor_de_1") {
       if (!mySet1 || !opponentSet1) {
         Alert.alert("Erro", "Preencha o placar do set");
+        return;
+      }
+      // Validar tiebreak
+      if ((mySet1 === "7" && opponentSet1 === "6") || (mySet1 === "6" && opponentSet1 === "7")) {
+        if (!mySet1Tiebreak || !opponentSet1Tiebreak) {
+          Alert.alert("Erro", "Preencha os pontos do tiebreak");
+          return;
+        }
+      } else if (mySet1Tiebreak || opponentSet1Tiebreak) {
+        Alert.alert("Erro", "Tiebreak só é permitido para 7-6 ou 6-7");
         return;
       }
     } else if (gameFormat === "melhor_de_3") {
@@ -223,6 +234,26 @@ export default function AdicionarPartidaTorneioScreen() {
         Alert.alert("Erro", "Preencha o placar do 2º set");
         return;
       }
+      // Validar tiebreak do 1º set
+      if ((mySet1 === "7" && opponentSet1 === "6") || (mySet1 === "6" && opponentSet1 === "7")) {
+        if (!mySet1Tiebreak || !opponentSet1Tiebreak) {
+          Alert.alert("Erro", "Preencha os pontos do tiebreak do 1º set");
+          return;
+        }
+      } else if (mySet1Tiebreak || opponentSet1Tiebreak) {
+        Alert.alert("Erro", "Tiebreak só é permitido para 7-6 ou 6-7");
+        return;
+      }
+      // Validar tiebreak do 2º set
+      if ((mySet2 === "7" && opponentSet2 === "6") || (mySet2 === "6" && opponentSet2 === "7")) {
+        if (!mySet2Tiebreak || !opponentSet2Tiebreak) {
+          Alert.alert("Erro", "Preencha os pontos do tiebreak do 2º set");
+          return;
+        }
+      } else if (mySet2Tiebreak || opponentSet2Tiebreak) {
+        Alert.alert("Erro", "Tiebreak só é permitido para 7-6 ou 6-7");
+        return;
+      }
     } else if (gameFormat === "match_tiebreak") {
       if (!mySet1 || !opponentSet1) {
         Alert.alert("Erro", "Preencha o placar do 1º set");
@@ -232,9 +263,28 @@ export default function AdicionarPartidaTorneioScreen() {
         Alert.alert("Erro", "Preencha o placar do 2º set");
         return;
       }
+      // Validar tiebreak do 1º set
+      if ((mySet1 === "7" && opponentSet1 === "6") || (mySet1 === "6" && opponentSet1 === "7")) {
+        if (!mySet1Tiebreak || !opponentSet1Tiebreak) {
+          Alert.alert("Erro", "Preencha os pontos do tiebreak do 1º set");
+          return;
+        }
+      } else if (mySet1Tiebreak || opponentSet1Tiebreak) {
+        Alert.alert("Erro", "Tiebreak só é permitido para 7-6 ou 6-7");
+        return;
+      }
+      // Validar tiebreak do 2º set
+      if ((mySet2 === "7" && opponentSet2 === "6") || (mySet2 === "6" && opponentSet2 === "7")) {
+        if (!mySet2Tiebreak || !opponentSet2Tiebreak) {
+          Alert.alert("Erro", "Preencha os pontos do tiebreak do 2º set");
+          return;
+        }
+      } else if (mySet2Tiebreak || opponentSet2Tiebreak) {
+        Alert.alert("Erro", "Tiebreak só é permitido para 7-6 ou 6-7");
+        return;
+      }
     }
 
-    // Montar placar formatado
     let placarTexto = "";
 
     if (gameFormat === "melhor_de_1") {
@@ -274,30 +324,24 @@ export default function AdicionarPartidaTorneioScreen() {
       return;
     }
 
-    // Determinar vencedor_id ANTES de inverter
-    const vencedorId = winner === "Você" ? user?.id : 
+    const vencedorId = winner === "Você" ? user?.id :
       (user?.id === partida.player1_id ? partida.player2_id : partida.player1_id);
 
-    // Inverter placar se EU sou player2 (para sempre salvar no formato player1-player2)
     let placarFinal = placarTexto;
     const souPlayer2 = user?.id === partida.player2_id;
-    
+
     if (souPlayer2) {
-      // Inverte APENAS o placar, NÃO o vencedor
       placarFinal = placarTexto
         .split(", ")
         .map(set => {
-          // Verifica se tem tiebreak
           const tiebreakMatch = set.match(/^(\d+)-(\d+) \((\d+)-(\d+)\)$/);
           if (tiebreakMatch) {
             return `${tiebreakMatch[2]}-${tiebreakMatch[1]} (${tiebreakMatch[4]}-${tiebreakMatch[3]})`;
           }
-          // Verifica se é match tiebreak
           if (set.startsWith("Match TB:")) {
             const scores = set.replace("Match TB: ", "").split("-");
             return `Match TB: ${scores[1]}-${scores[0]}`;
           }
-          // Set normal
           const [score1, score2] = set.split("-");
           return `${score2}-${score1}`;
         })
@@ -305,7 +349,8 @@ export default function AdicionarPartidaTorneioScreen() {
     }
 
     try {
-      // Atualizar partida
+      const torneioIdString = Array.isArray(torneioId) ? torneioId[0] : torneioId;
+
       const { error } = await supabase
         .from("partidas_torneio")
         .update({
@@ -320,10 +365,43 @@ export default function AdicionarPartidaTorneioScreen() {
 
       if (error) throw error;
 
-      // Criar notificação para o adversário
+      const winnerName = vencedorId === partida.player1_id ? partida.player1_name : partida.player2_name;
+
+      const { data: torneioData } = await supabase
+        .from("torneios")
+        .select("nome")
+        .eq("id", torneioIdString)
+        .single();
+
+      const nomeTorneio = torneioData?.nome || "Torneio";
+      const gameFormatTorneio = nomeTorneio;
+
+      const matchData = {
+        player1_id: partida.player1_id,
+        player1_name: partida.player1_name,
+        player2_id: partida.player2_id,
+        player2_name: partida.player2_name,
+        score: placarFinal,
+        winner_id: vencedorId,
+        winner_name: winnerName,
+        match_type: "torneio",
+        tipo: "torneio",
+        game_format: gameFormatTorneio,
+        status: "pending",
+        tournament_id: torneioIdString,
+        match_date: matchDate.toISOString(),
+        date: new Date().toISOString(),
+        modalidade: "simples",
+        tipo_jogo: "simples",
+        resultado_lancado_por: user?.id,
+      };
+
+      const { error: matchError } = await supabase.from("matches").insert(matchData);
+      if (matchError) throw matchError;
+
       const adversarioId = user?.id === partida.player1_id ? partida.player2_id : partida.player1_id;
       const meuNome = user?.id === partida.player1_id ? partida.player1_name : partida.player2_name;
-      
+
       await supabase.from("notificacoes").insert({
         user_id: adversarioId,
         tipo: "partida_torneio",
@@ -331,7 +409,7 @@ export default function AdicionarPartidaTorneioScreen() {
         mensagem: `${meuNome} lançou o resultado da partida. Confirme ou conteste!`,
         data: {
           partida_id: partidaId,
-          placar: placarTexto,
+          placar: placarFinal,
           vencedor: winner === "Você" ? meuNome : (user?.id === partida.player1_id ? partida.player2_name : partida.player1_name)
         },
         lida: false
@@ -339,11 +417,11 @@ export default function AdicionarPartidaTorneioScreen() {
 
       Alert.alert(
         "Resultado Lançado!",
-        `Vencedor: ${winner}\nPlacar: ${placarTexto}\n\n⏳ Aguardando confirmação do adversário.`,
+        `Vencedor: ${winner}\nPlacar: ${placarFinal}\n\n✅ Resultado salvo e enviado para o feed!\n⏳ Aguardando confirmação do adversário.`,
         [{ text: "OK", onPress: () => router.back() }]
       );
-    } catch (error) {
-      Alert.alert("Erro", "Não foi possível salvar o resultado");
+    } catch (error: any) {
+      Alert.alert("Erro", error?.message || "Não foi possível salvar o resultado");
     }
   }
 
@@ -373,6 +451,80 @@ export default function AdicionarPartidaTorneioScreen() {
   const myName = isPlayer1 ? partida.player1_name : partida.player2_name;
   const opponentName = isPlayer1 ? partida.player2_name : partida.player1_name;
 
+  // ── Renderiza um set card com labels centralizados acima dos inputs ──────────
+  function renderSetCard(
+    label: string,
+    myValue: string,
+    setMyValue: (v: string) => void,
+    oppValue: string,
+    setOppValue: (v: string) => void,
+    myTiebreak?: string,
+    setMyTiebreak?: (v: string) => void,
+    oppTiebreak?: string,
+    setOppTiebreak?: (v: string) => void,
+    showTiebreak?: boolean
+  ) {
+    return (
+      <View style={styles.setCard}>
+        <Text style={styles.setLabel}>{label}</Text>
+
+        {/* Labels centralizados acima dos inputs */}
+        <View style={styles.scoreLabelsRow}>
+          <Text style={styles.scoreInputLabel}>Você</Text>
+          <View style={styles.scoreSeparatorSpacer} />
+          <Text style={styles.scoreInputLabel}>Adversário</Text>
+        </View>
+
+        <View style={styles.setInputs}>
+          <TextInput
+            style={styles.scoreInput}
+            placeholder="0"
+            placeholderTextColor="#9CA3AF"
+            keyboardType="numeric"
+            maxLength={2}
+            value={myValue}
+            onChangeText={setMyValue}
+          />
+          <Text style={styles.scoreSeparator}>-</Text>
+          <TextInput
+            style={styles.scoreInput}
+            placeholder="0"
+            placeholderTextColor="#9CA3AF"
+            keyboardType="numeric"
+            maxLength={2}
+            value={oppValue}
+            onChangeText={setOppValue}
+          />
+        </View>
+
+        {showTiebreak && setMyTiebreak && setOppTiebreak && (
+          <View style={styles.tiebreakInputs}>
+            <Text style={styles.tiebreakLabel}>Tiebreak:</Text>
+            <TextInput
+              style={styles.tiebreakInput}
+              placeholder="0"
+              placeholderTextColor="#9CA3AF"
+              keyboardType="numeric"
+              maxLength={2}
+              value={myTiebreak}
+              onChangeText={setMyTiebreak}
+            />
+            <Text style={styles.scoreSeparator}>-</Text>
+            <TextInput
+              style={styles.tiebreakInput}
+              placeholder="0"
+              placeholderTextColor="#9CA3AF"
+              keyboardType="numeric"
+              maxLength={2}
+              value={oppTiebreak}
+              onChangeText={setOppTiebreak}
+            />
+          </View>
+        )}
+      </View>
+    );
+  }
+
   return (
     <View style={styles.container}>
       <AppHeader title="Lançar Resultado" showBack />
@@ -388,7 +540,7 @@ export default function AdicionarPartidaTorneioScreen() {
           <View style={styles.matchInfoRow}>
             <Ionicons name="people" size={20} color="#7D3CFF" />
             <Text style={styles.matchInfoLabel}>Categoria:</Text>
-            <Text style={styles.matchInfoValue}>{partida.categoria}</Text>
+            <Text style={styles.matchInfoValue}>{formatarCategoria(partida.categoria)}</Text>
           </View>
         </View>
 
@@ -443,184 +595,47 @@ export default function AdicionarPartidaTorneioScreen() {
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Placar</Text>
 
-          {/* Set 1 (sempre presente) */}
-          <View style={styles.setCard}>
-            <Text style={styles.setLabel}>1º Set</Text>
-            <View style={styles.setInputs}>
-              <TextInput
-                style={styles.scoreInput}
-                placeholder={myName}
-                keyboardType="numeric"
-                maxLength={2}
-                value={mySet1}
-                onChangeText={setMySet1}
-              />
-              <Text style={styles.scoreSeparator}>-</Text>
-              <TextInput
-                style={styles.scoreInput}
-                placeholder={opponentName}
-                keyboardType="numeric"
-                maxLength={2}
-                value={opponentSet1}
-                onChangeText={setOpponentSet1}
-              />
-            </View>
-            {/* Tiebreak Set 1 */}
-            {(mySet1 === "7" && opponentSet1 === "6") ||
-            (mySet1 === "6" && opponentSet1 === "7") ? (
-              <View style={styles.tiebreakInputs}>
-                <Text style={styles.tiebreakLabel}>Tiebreak:</Text>
-                <TextInput
-                  style={styles.tiebreakInput}
-                  placeholder="Você"
-                  keyboardType="numeric"
-                  maxLength={2}
-                  value={mySet1Tiebreak}
-                  onChangeText={setMySet1Tiebreak}
-                />
-                <Text style={styles.scoreSeparator}>-</Text>
-                <TextInput
-                  style={styles.tiebreakInput}
-                  placeholder="Adv"
-                  keyboardType="numeric"
-                  maxLength={2}
-                  value={opponentSet1Tiebreak}
-                  onChangeText={setOpponentSet1Tiebreak}
-                />
-              </View>
-            ) : null}
+          {/* ✅ TEXTO EXPLICATIVO */}
+          <View style={styles.tiebreakInfoBox}>
+            <Ionicons name="information-circle" size={20} color="#0EA5E9" />
+            <Text style={styles.tiebreakInfoText}>
+              Se houve tiebreak, preencha 7-6 ou 6-7 para abrir os campos de pontos do tiebreak
+            </Text>
           </View>
 
-          {/* Set 2 (melhor de 3 ou match tiebreak) */}
-          {(gameFormat === "melhor_de_3" || gameFormat === "match_tiebreak") && (
-            <View style={styles.setCard}>
-              <Text style={styles.setLabel}>2º Set</Text>
-              <View style={styles.setInputs}>
-                <TextInput
-                  style={styles.scoreInput}
-                  placeholder={myName}
-                  keyboardType="numeric"
-                  maxLength={2}
-                  value={mySet2}
-                  onChangeText={setMySet2}
-                />
-                <Text style={styles.scoreSeparator}>-</Text>
-                <TextInput
-                  style={styles.scoreInput}
-                  placeholder={opponentName}
-                  keyboardType="numeric"
-                  maxLength={2}
-                  value={opponentSet2}
-                  onChangeText={setOpponentSet2}
-                />
-              </View>
-              {/* Tiebreak Set 2 */}
-              {(mySet2 === "7" && opponentSet2 === "6") ||
-              (mySet2 === "6" && opponentSet2 === "7") ? (
-                <View style={styles.tiebreakInputs}>
-                  <Text style={styles.tiebreakLabel}>Tiebreak:</Text>
-                  <TextInput
-                    style={styles.tiebreakInput}
-                    placeholder="Você"
-                    keyboardType="numeric"
-                    maxLength={2}
-                    value={mySet2Tiebreak}
-                    onChangeText={setMySet2Tiebreak}
-                  />
-                  <Text style={styles.scoreSeparator}>-</Text>
-                  <TextInput
-                    style={styles.tiebreakInput}
-                    placeholder="Adv"
-                    keyboardType="numeric"
-                    maxLength={2}
-                    value={opponentSet2Tiebreak}
-                    onChangeText={setOpponentSet2Tiebreak}
-                  />
-                </View>
-              ) : null}
-            </View>
+          {renderSetCard(
+            "1º Set",
+            mySet1, setMySet1,
+            opponentSet1, setOpponentSet1,
+            mySet1Tiebreak, setMySet1Tiebreak,
+            opponentSet1Tiebreak, setOpponentSet1Tiebreak,
+            (mySet1 === "7" && opponentSet1 === "6") || (mySet1 === "6" && opponentSet1 === "7")
           )}
 
-          {/* Set 3 (melhor de 3, se necessário) */}
+          {(gameFormat === "melhor_de_3" || gameFormat === "match_tiebreak") &&
+            renderSetCard(
+              "2º Set",
+              mySet2, setMySet2,
+              opponentSet2, setOpponentSet2,
+              mySet2Tiebreak, setMySet2Tiebreak,
+              opponentSet2Tiebreak, setOpponentSet2Tiebreak,
+              (mySet2 === "7" && opponentSet2 === "6") || (mySet2 === "6" && opponentSet2 === "7")
+            )
+          }
+
           {gameFormat === "melhor_de_3" &&
-            mySet1 &&
-            opponentSet1 &&
-            mySet2 &&
-            opponentSet2 &&
-            ((parseInt(mySet1) > parseInt(opponentSet1) &&
-              parseInt(mySet2) < parseInt(opponentSet2)) ||
-              (parseInt(mySet1) < parseInt(opponentSet1) &&
-                parseInt(mySet2) > parseInt(opponentSet2))) && (
-              <View style={styles.setCard}>
-                <Text style={styles.setLabel}>3º Set</Text>
-                <View style={styles.setInputs}>
-                  <TextInput
-                    style={styles.scoreInput}
-                    placeholder={myName}
-                    keyboardType="numeric"
-                    maxLength={2}
-                    value={mySet3}
-                    onChangeText={setMySet3}
-                  />
-                  <Text style={styles.scoreSeparator}>-</Text>
-                  <TextInput
-                    style={styles.scoreInput}
-                    placeholder={opponentName}
-                    keyboardType="numeric"
-                    maxLength={2}
-                    value={opponentSet3}
-                    onChangeText={setOpponentSet3}
-                  />
-                </View>
-              </View>
-            )}
+            mySet1 && opponentSet1 && mySet2 && opponentSet2 &&
+            ((parseInt(mySet1) > parseInt(opponentSet1) && parseInt(mySet2) < parseInt(opponentSet2)) ||
+             (parseInt(mySet1) < parseInt(opponentSet1) && parseInt(mySet2) > parseInt(opponentSet2))) &&
+            renderSetCard("3º Set", mySet3, setMySet3, opponentSet3, setOpponentSet3)
+          }
 
-          {/* Match Tiebreak */}
           {gameFormat === "match_tiebreak" &&
-            mySet1 &&
-            opponentSet1 &&
-            mySet2 &&
-            opponentSet2 &&
-            ((parseInt(mySet1) > parseInt(opponentSet1) &&
-              parseInt(mySet2) < parseInt(opponentSet2)) ||
-              (parseInt(mySet1) < parseInt(opponentSet1) &&
-                parseInt(mySet2) > parseInt(opponentSet2))) && (
-              <View style={styles.setCard}>
-                <Text style={styles.setLabel}>Match Tiebreak</Text>
-                <View style={styles.setInputs}>
-                  <TextInput
-                    style={styles.scoreInput}
-                    placeholder={myName}
-                    keyboardType="numeric"
-                    maxLength={2}
-                    value={myMatchTiebreak}
-                    onChangeText={setMyMatchTiebreak}
-                  />
-                  <Text style={styles.scoreSeparator}>-</Text>
-                  <TextInput
-                    style={styles.scoreInput}
-                    placeholder={opponentName}
-                    keyboardType="numeric"
-                    maxLength={2}
-                    value={opponentMatchTiebreak}
-                    onChangeText={setOpponentMatchTiebreak}
-                  />
-                </View>
-              </View>
-            )}
-        </View>
-
-        {/* Observações */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Observações (opcional)</Text>
-          <TextInput
-            style={styles.notesInput}
-            placeholder="Ex: Jogo muito equilibrado, muitos breaks..."
-            multiline
-            numberOfLines={4}
-            value={notes}
-            onChangeText={setNotes}
-          />
+            mySet1 && opponentSet1 && mySet2 && opponentSet2 &&
+            ((parseInt(mySet1) > parseInt(opponentSet1) && parseInt(mySet2) < parseInt(opponentSet2)) ||
+             (parseInt(mySet1) < parseInt(opponentSet1) && parseInt(mySet2) > parseInt(opponentSet2))) &&
+            renderSetCard("Match Tiebreak", myMatchTiebreak, setMyMatchTiebreak, opponentMatchTiebreak, setOpponentMatchTiebreak)
+          }
         </View>
 
         {/* Botão Salvar */}
@@ -717,6 +732,25 @@ const styles = StyleSheet.create({
     fontSize: 15,
     color: "#333",
   },
+  // ✅ NOVO: Caixa de informação sobre tiebreak
+  tiebreakInfoBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: "#F0F9FF",
+    borderRadius: 8,
+    marginBottom: 12,
+    borderLeftWidth: 3,
+    borderLeftColor: "#0EA5E9",
+  },
+  tiebreakInfoText: {
+    flex: 1,
+    fontSize: 13,
+    color: "#1F2937",
+    fontWeight: "500",
+  },
   setCard: {
     backgroundColor: "#FFF",
     borderRadius: 16,
@@ -724,11 +758,30 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   setLabel: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: "#7D3CFF",
-    marginBottom: 12,
+    fontSize: 14,
+    fontWeight: "600",
+    color: "#666",
+    marginBottom: 8,
   },
+  // ── Labels centralizados acima dos inputs ──────────────────────────────────
+  scoreLabelsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 6,
+    gap: 12,
+  },
+  scoreInputLabel: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#1F2937",
+    textAlign: "center",
+  },
+  scoreSeparatorSpacer: {
+    width: 30,
+  },
+  // ──────────────────────────────────────────────────────────────────────────
   setInputs: {
     flexDirection: "row",
     alignItems: "center",
@@ -738,18 +791,24 @@ const styles = StyleSheet.create({
   scoreInput: {
     backgroundColor: "#F8F9FA",
     borderRadius: 12,
-    padding: 16,
     fontSize: 18,
     fontWeight: "700",
     textAlign: "center",
+    textAlignVertical: "center",
     flex: 1,
+    height: 54,
+    paddingVertical: 0,
     borderWidth: 1,
     borderColor: "#E0E0E0",
+    color: "#1F2937",
+    includeFontPadding: false,
   },
   scoreSeparator: {
     fontSize: 24,
     fontWeight: "700",
     color: "#333",
+    width: 30,
+    textAlign: "center",
   },
   tiebreakInputs: {
     flexDirection: "row",
@@ -776,17 +835,7 @@ const styles = StyleSheet.create({
     width: 60,
     borderWidth: 1,
     borderColor: "#E0E0E0",
-  },
-  notesInput: {
-    backgroundColor: "#FFF",
-    borderRadius: 12,
-    padding: 16,
-    fontSize: 15,
-    color: "#333",
-    borderWidth: 1,
-    borderColor: "#E0E0E0",
-    minHeight: 100,
-    textAlignVertical: "top",
+    color: "#1F2937",
   },
   submitButton: {
     backgroundColor: "#7D3CFF",

@@ -19,6 +19,7 @@ import AppHeader from "../../components/AppHeader";
 import { supabase } from "../../lib/supabase";
 import { normalizeImageUrl } from "../../lib/imageUtils";
 import BottomTabBar from '@/components/BottomTabBar';
+import { useRegistrarVisualizacao } from "../../hooks/useRegistrarVisualizacao";
 
 interface Loja {
   id: string;
@@ -76,6 +77,9 @@ export default function LojaDetalhesScreen() {
   const [podeAvaliar, setPodeAvaliar] = useState(false);
   const [qrValidationId, setQrValidationId] = useState<string | null>(null);
 
+  // ✅ NOVO: Hook para registrar visualização automaticamente
+  useRegistrarVisualizacao(id);
+
   useEffect(() => {
     loadLojaDetalhes();
   }, [id]);
@@ -109,7 +113,7 @@ export default function LojaDetalhesScreen() {
         instagram: profileData.instagram,
         site_url: profileData.site_url,
       });
-      setPlanType(profileData.plan_type);
+      setPlanType(profileData.plano || profileData.plan_type);
 
       // Buscar promoções ativas
       const { data: promocoesData, error: promocoesError } = await supabase
@@ -225,7 +229,7 @@ export default function LojaDetalhesScreen() {
   function openWhatsApp() {
     if (!loja?.whatsapp) return;
     const cleaned = loja.whatsapp.replace(/\D/g, "");
-    const message = `Olá! Vi o perfil da ${loja.nome} no Easy Tennis e gostaria de mais informações sobre os produtos.`;
+    const message = `Olá! Vi o perfil da ${loja.nome} no +Tennis e gostaria de mais informações sobre os produtos.`;
     const url = `https://wa.me/55${cleaned}?text=${encodeURIComponent(message)}`;
     Linking.openURL(url);
   }
@@ -301,40 +305,26 @@ export default function LojaDetalhesScreen() {
               <Ionicons name="storefront" size={80} color="#9CA3AF" />
             </View>
           )}
+          {planType === 'premium' && (
+            <View style={styles.premiumBadgeOverlay}>
+              <Ionicons name="tennisball" size={12} color="#fff" />
+              <Text style={styles.premiumBadgeOverlayText}>Premium</Text>
+            </View>
+          )}
         </View>
 
         {/* Informações Principais */}
         <View style={styles.section}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Text style={styles.lojaName}>{loja.nome}</Text>
-            {planType === 'premium' && (
-              <View style={styles.premiumBadgeHeader}>
-                <Ionicons name="star" size={14} color="#FFD700" />
-                <Text style={styles.premiumBadgeHeaderText}>Premium</Text>
-              </View>
-            )}
-          </View>
+          <Text style={styles.lojaName}>{loja.nome}</Text>
 
           {loja.descricao && (
             <Text style={styles.descricao}>{loja.descricao}</Text>
           )}
-
-          {/* Badges */}
-          <View style={styles.badgesRow}>
-            <View style={styles.badge}>
-              <Ionicons name="star" size={16} color="#FFA500" />
-              <Text style={styles.badgeText}>4.7 (89 avaliações)</Text>
-            </View>
-            <View style={[styles.badge, styles.badgeSuccess]}>
-              <Ionicons name="checkmark-circle" size={16} color="#10B981" />
-              <Text style={styles.badgeText}>Verificada</Text>
-            </View>
-          </View>
         </View>
 
         {/* Informações de Contato */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>📍 Localização e Contato</Text>
+          <Text style={styles.sectionTitle}>Localização e Contato</Text>
 
           {loja.endereco && (
             <TouchableOpacity style={styles.infoRow} onPress={openMaps}>
@@ -388,7 +378,7 @@ export default function LojaDetalhesScreen() {
         {/* Promoções Ativas */}
         {promocoes.length > 0 && (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>🔥 Promoções Ativas</Text>
+            <Text style={styles.sectionTitle}>Promoções Ativas</Text>
 
             {promocoes.map((promocao) => (
               <View key={promocao.id} style={styles.promocaoCard}>
@@ -416,15 +406,7 @@ export default function LojaDetalhesScreen() {
         {/* Produtos em Destaque */}
         {produtos.length > 0 && (
           <View style={styles.section}>
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>⭐ Produtos em Destaque</Text>
-              {planType === 'premium' && (
-                <View style={styles.premiumBadge}>
-                  <Ionicons name="diamond" size={14} color="#FFD700" />
-                  <Text style={styles.premiumBadgeText}>Premium</Text>
-                </View>
-              )}
-            </View>
+            <Text style={styles.sectionTitle}>Produtos em Destaque</Text>
 
             {produtos.map((produto) => (
               <View key={produto.id} style={styles.produtoCard}>
@@ -459,50 +441,34 @@ export default function LojaDetalhesScreen() {
           </View>
         )}
 
-        {/* Avaliações - Apenas Premium */}
-        {planType === 'premium' && avaliacoes.length > 0 && (
+        {/* Avaliações */}
+        {avaliacoes.length > 0 && (
           <View style={styles.section}>
-            <View style={styles.avaliacaoSummary}>
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>Avaliações</Text>
               <View style={styles.avaliacaoSummaryLeft}>
                 <Text style={styles.avaliacaoMediaNumero}>{avaliacaoMedia.toFixed(1)}</Text>
-                <View style={styles.avaliacaoStars}>
-                  {[1, 2, 3, 4, 5].map((star) => (
-                    <Ionicons
-                      key={star}
-                      name={star <= Math.round(avaliacaoMedia) ? "star" : "star-outline"}
-                      size={16}
-                      color="#FFB800"
-                    />
-                  ))}
-                </View>
-                <Text style={styles.avaliacaoTotal}>{avaliacoes.length} avaliações</Text>
+                <Text style={styles.avaliacaoTotal}>({avaliacoes.length})</Text>
               </View>
             </View>
-
-            <Text style={styles.sectionTitle}>⭐ Avaliações dos Clientes</Text>
 
             {avaliacoes.map((avaliacao) => (
               <View key={avaliacao.id} style={styles.avaliacaoCard}>
                 <View style={styles.avaliacaoHeader}>
-                  <View style={styles.avaliacaoAvatar}>
-                    <Ionicons name="person" size={24} color="#9CA3AF" />
-                  </View>
+                  <View style={styles.avaliacaoAvatar} />
                   <View style={styles.avaliacaoInfo}>
                     <Text style={styles.avaliacaoNome}>{avaliacao.usuario_nome}</Text>
                     <View style={styles.avaliacaoStars}>
-                      {[1, 2, 3, 4, 5].map((star) => (
+                      {[...Array(5)].map((_, i) => (
                         <Ionicons
-                          key={star}
-                          name={star <= avaliacao.nota ? "star" : "star-outline"}
+                          key={i}
+                          name={i < avaliacao.nota ? "star" : "star-outline"}
                           size={14}
-                          color="#FFB800"
+                          color={i < avaliacao.nota ? "#FFD700" : "#D1D5DB"}
                         />
                       ))}
                     </View>
                   </View>
-                  <Text style={styles.avaliacaoData}>
-                    {formatDate(avaliacao.created_at)}
-                  </Text>
                 </View>
                 {avaliacao.comentario && (
                   <Text style={styles.avaliacaoTexto}>{avaliacao.comentario}</Text>
@@ -510,31 +476,15 @@ export default function LojaDetalhesScreen() {
                 {avaliacao.resposta && (
                   <View style={styles.avaliacaoResposta}>
                     <View style={styles.avaliacaoRespostaHeader}>
-                      <Ionicons name="arrow-undo" size={14} color="#6D4AFF" />
-                      <Text style={styles.avaliacaoRespostaLabel}>Resposta da loja:</Text>
+                      <Ionicons name="checkmark-circle" size={14} color="#6D4AFF" />
+                      <Text style={styles.avaliacaoRespostaLabel}>Resposta da loja</Text>
                     </View>
                     <Text style={styles.avaliacaoRespostaTexto}>{avaliacao.resposta}</Text>
                   </View>
                 )}
+                <Text style={styles.avaliacaoData}>{formatDate(avaliacao.created_at)}</Text>
               </View>
             ))}
-          </View>
-        )}
-
-        {/* Banner para Free sem avaliações */}
-        {planType !== 'premium' && (
-          <View style={styles.section}>
-            <View style={styles.premiumBanner}>
-              <Ionicons name="star-outline" size={24} color="#FFD700" />
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.premiumText, { fontWeight: 'bold', marginBottom: 4 }]}>
-                  Avaliações disponíveis no Premium
-                </Text>
-                <Text style={styles.premiumText}>
-                  Assine o plano Premium para receber e responder avaliações dos clientes!
-                </Text>
-              </View>
-            </View>
           </View>
         )}
 
@@ -742,7 +692,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: "600",
     color: "#1F2937",
-    marginBottom: 8,
+    marginBottom: 4,
   },
   produtoPrecos: {
     flexDirection: "row",
@@ -909,10 +859,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   avaliacaoMediaNumero: {
-    fontSize: 48,
+    fontSize: 24,
     fontWeight: "700",
     color: "#1F2937",
-    marginBottom: 8,
   },
   avaliacaoTotal: {
     fontSize: 13,
@@ -922,6 +871,7 @@ const styles = StyleSheet.create({
   avaliacaoData: {
     fontSize: 11,
     color: "#9CA3AF",
+    marginTop: 8,
   },
   avaliacaoResposta: {
     backgroundColor: "#F9FAFB",
@@ -961,6 +911,23 @@ const styles = StyleSheet.create({
     color: "#B8860B",
     flex: 1,
   },
+  premiumBadgeOverlay: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#7D3CFF',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 12,
+    gap: 5,
+  },
+  premiumBadgeOverlayText: {
+    color: '#fff',
+    fontSize: 12,
+    fontWeight: 'bold',
+  },
   premiumBadgeHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -971,7 +938,7 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   premiumBadgeHeaderText: {
-    color: "#FFD700",
+    color: "#fff",
     fontSize: 11,
     fontWeight: "bold",
   },

@@ -81,15 +81,15 @@ export default function BottomTabBar() {
 
       <TouchableOpacity
         style={styles.tabItem}
-        onPress={() => router.push("/(tabs)/agenda" as any)}
+        onPress={() => router.push("/(tabs)/eventos" as any)}
       >
         <Ionicons
-          name={isActive("/(tabs)/agenda") ? "calendar" : "calendar-outline"}
+          name={isActive("/(tabs)/eventos") ? "calendar" : "calendar-outline"}
           size={22}
-          color={getColor("/(tabs)/agenda")}
+          color={getColor("/(tabs)/eventos")}
         />
-        <Text style={[styles.tabLabel, { color: getColor("/(tabs)/agenda") }]}>
-          Agenda
+        <Text style={[styles.tabLabel, { color: getColor("/(tabs)/eventos") }]}>
+          Eventos
         </Text>
       </TouchableOpacity>
 

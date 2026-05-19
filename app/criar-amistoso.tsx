@@ -1,6 +1,6 @@
 // app/criar-amistoso.tsx
 import { Ionicons } from "@expo/vector-icons";
-import DateTimePickerModal from "../components/DateTimePickerModal";
+import DatePickerModal from "../components/DatePickerModal";
 import { useRouter } from "expo-router";
 import { useState } from "react";
 import {
@@ -12,6 +12,7 @@ import {
   TextInput,
   TouchableOpacity,
   View,
+  Modal,
 } from "react-native";
 import AppHeader from "../components/AppHeader";
 import { supabase } from "../lib/supabase";
@@ -19,6 +20,8 @@ import { useAmistosos } from "../hooks/useAmistosos";
 import { usePlano } from "../hooks/usePlano";
 import UpgradeModal from "@/components/UpgradeModalUniversal";
 import BottomTabBar from '@/components/BottomTabBar';
+import { sendEventConfirmationEmail } from "../services/emailService"; // 📧 NOVO
+
 
 const CATEGORIAS = ["Avançado", "Intermediário A", "Intermediário B", "Intermediário C", "Básico", "Iniciante"];
 const TIPOS_QUADRA = ["Saibro", "Rápida", "Grama"];
@@ -39,6 +42,9 @@ export default function CriarAmistosoScreen() {
   const [tipoQuadra, setTipoQuadra] = useState<string>("Saibro");
   const [descricao, setDescricao] = useState("");
 
+  // Dropdown state
+  const [showCategoriesDropdown, setShowCategoriesDropdown] = useState(false);
+
   function toggleCategoria(categoria: string) {
     if (categoriasSelecionadas.includes(categoria)) {
       setCategoriasSelecionadas(categoriasSelecionadas.filter((c) => c !== categoria));
@@ -52,43 +58,62 @@ export default function CriarAmistosoScreen() {
   }
 
   async function handleCriar() {
+    console.log("🔵 1. Iniciando handleCriar");
+    
     // ⭐ VERIFICAR LIMITE ANTES DE CRIAR
     if (!podeEnviar) {
+      console.log("🔴 2. Limite atingido");
       setShowUpgradeModal(true);
       return;
     }
 
     // Validações
     if (!local.trim()) {
+      console.log("🔴 3. Local vazio");
       Alert.alert("Erro", "Informe o local do jogo");
       return;
     }
 
     if (categoriasSelecionadas.length === 0) {
+      console.log("🔴 4. Nenhuma categoria selecionada");
       Alert.alert("Erro", "Selecione pelo menos uma categoria");
       return;
     }
 
     // Verificar se a data não é no passado
     if (data < new Date()) {
+      console.log("🔴 5. Data no passado");
       Alert.alert("Erro", "A data não pode ser no passado");
       return;
     }
 
     setLoading(true);
+    console.log("🔵 6. Loading ativado");
 
     try {
       const {
         data: { user },
       } = await supabase.auth.getUser();
+      
+      console.log("🔵 7. User:", user?.id);
 
       if (!user) {
+        console.log("🔴 8. Usuário não logado");
         Alert.alert("Erro", "Você precisa estar logado");
         return;
       }
 
+      // 📧 Buscar dados do perfil para enviar email
+      const { data: profile, error: profileError } = await supabase
+        .from("profiles")
+        .select("name, email")
+        .eq("id", user.id)
+        .single();
+      
+      console.log("🔵 9. Profile:", profile);
+      console.log("🔵 10. Profile Error:", profileError);
+
       // ⭐ CORRIGIR TIMEZONE: Salvar em formato que preserva o horário local
-      // Criar string no formato ISO mas sem conversão UTC
       const year = data.getFullYear();
       const month = String(data.getMonth() + 1).padStart(2, '0');
       const day = String(data.getDate()).padStart(2, '0');
@@ -96,13 +121,13 @@ export default function CriarAmistosoScreen() {
       const minutes = String(data.getMinutes()).padStart(2, '0');
       const seconds = String(data.getSeconds()).padStart(2, '0');
       
-      // Formato: YYYY-MM-DD HH:MM:SS (sem timezone, será interpretado como local pelo Postgres)
       const dataLocal = `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`;
+      console.log("🔵 11. Data formatada:", dataLocal);
 
       // Criar amistoso
       const { error } = await supabase.from("amistosos").insert({
         creator_id: user.id,
-        data: dataLocal, // ⭐ Usar formato local ao invés de toISOString()
+        data: dataLocal,
         local,
         categorias: categoriasSelecionadas,
         tipo_quadra: tipoQuadra,
@@ -110,24 +135,81 @@ export default function CriarAmistosoScreen() {
         status: "aberto",
       });
 
+      console.log("🔵 12. Insert Error:", error);
+
       if (error) {
+        console.log("🔴 13. Erro ao inserir:", JSON.stringify(error));
         Alert.alert("Erro", "Não foi possível criar o convite");
         return;
       }
 
+      console.log("🔵 14. Amistoso criado com sucesso!");
+
+      // ✅ Notificar jogadores das categorias selecionadas via database trigger
+      try {
+        const { data: jogadoresDaCategoria } = await supabase
+          .from("profiles")
+          .select("id")
+          .overlaps("categorias", categoriasSelecionadas)
+          .neq("id", user.id)
+          .limit(100);
+
+        if (jogadoresDaCategoria && jogadoresDaCategoria.length > 0) {
+          const categoriasTexto = categoriasSelecionadas.join(", ");
+          const mensagem = `${profile?.name || "Um jogador"} criou um amistoso aberto para ${categoriasTexto}. Quer jogar?`;
+          
+          // Inserir notificações na tabela - o trigger automático enviará push
+          for (const jogador of jogadoresDaCategoria) {
+            await supabase.from("notificacoes").insert({
+              usuario_id: jogador.id,
+              titulo: "🎾 Convite de Amistoso!",
+              mensagem: mensagem,
+              tipo: "amistosos_convites",
+              dados: { type: "friendly", action: "open_invite" },
+            });
+          }
+        }
+      } catch (notifError) {
+        console.warn("⚠️ Erro ao notificar jogadores da categoria:", notifError);
+      }
+      
+
       // ⭐ INCREMENTAR CONTADOR (só para Free)
       await incrementarAmistoso();
+      console.log("🔵 15. Contador incrementado");
 
-      Alert.alert("Sucesso!", "Convite criado! Aguarde alguém aceitar 🎾", [
+      // 📧 ENVIAR EMAIL DE CONFIRMAÇÃO
+      try {
+        await sendEventConfirmationEmail(
+          profile?.email || "",
+          profile?.name || "Jogador",
+          {
+            type: "amistoso",
+            title: `Amistoso em ${local}`,
+            date: data.toLocaleDateString("pt-BR"),
+            time: `${hours}:${minutes}`,
+            location: local,
+            opponent: `Categorias: ${categoriasSelecionadas.join(", ")} | ${tipoQuadra}`,
+          }
+        );
+        console.log("✅ Email de confirmação enviado!");
+      } catch (emailError) {
+        console.error("❌ Erro ao enviar email:", emailError);
+        // Não bloqueia o fluxo se o email falhar
+      }
+
+      Alert.alert("Sucesso!", "Convite criado! Você receberá um email com os detalhes 🎾", [
         {
           text: "OK",
           onPress: () => router.back(),
         },
       ]);
     } catch (err) {
+      console.log("🔴 16. Erro catch:", err);
       Alert.alert("Erro", "Ocorreu um erro inesperado");
     } finally {
       setLoading(false);
+      console.log("🔵 17. Loading desativado");
     }
   }
 
@@ -168,7 +250,7 @@ export default function CriarAmistosoScreen() {
         </View>
 
         {/* Modal de Seleção */}
-        <DateTimePickerModal
+        <DatePickerModal showTime 
           visible={showDateTimeModal}
           onClose={() => setShowDateTimeModal(false)}
           onConfirm={handleDateTimeConfirm}
@@ -214,35 +296,74 @@ export default function CriarAmistosoScreen() {
           </View>
         </View>
 
-        {/* Categorias */}
+        {/* Categorias - Dropdown Múltiplo */}
         <View style={styles.section}>
-          <Text style={styles.label}>Categorias Aceitas</Text>
-          <View style={styles.categoriasContainer}>
-            {CATEGORIAS.map((categoria) => (
-              <TouchableOpacity
-                key={categoria}
-                style={[
-                  styles.categoriaChip,
-                  categoriasSelecionadas.includes(categoria) &&
-                    styles.categoriaChipSelected,
-                ]}
-                onPress={() => toggleCategoria(categoria)}
-              >
-                {categoriasSelecionadas.includes(categoria) && (
-                  <Ionicons name="checkmark-circle" size={18} color="#7D3CFF" />
-                )}
-                <Text
-                  style={[
-                    styles.categoriaText,
-                    categoriasSelecionadas.includes(categoria) &&
-                      styles.categoriaTextSelected,
-                  ]}
-                >
-                  {categoria}
+          <Text style={styles.label}>Categorias que deseja jogar</Text>
+          <TouchableOpacity
+            style={styles.dropdownButton}
+            onPress={() => setShowCategoriesDropdown(!showCategoriesDropdown)}
+          >
+            <View style={styles.dropdownButtonContent}>
+              <Ionicons name="list-outline" size={18} color="#6D4AFF" />
+              <View style={styles.dropdownButtonText}>
+                <Text style={styles.dropdownLabel}>
+                  {categoriasSelecionadas.length === 0
+                    ? "Selecione categorias"
+                    : `${categoriasSelecionadas.length} categoria${categoriasSelecionadas.length !== 1 ? "s" : ""} selecionada${categoriasSelecionadas.length !== 1 ? "s" : ""}`}
                 </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
+                {categoriasSelecionadas.length > 0 && (
+                  <Text style={styles.dropdownSelectedText}>
+                    {categoriasSelecionadas.join(", ")}
+                  </Text>
+                )}
+              </View>
+            </View>
+            <Ionicons
+              name={showCategoriesDropdown ? "chevron-up" : "chevron-down"}
+              size={20}
+              color="#9CA3AF"
+            />
+          </TouchableOpacity>
+
+          {/* Dropdown Menu - Abre pra Baixo */}
+          {showCategoriesDropdown && (
+            <View style={styles.dropdownMenuOpen}>
+              {CATEGORIAS.map((categoria) => (
+                <TouchableOpacity
+                  key={categoria}
+                  style={styles.dropdownItem}
+                  onPress={() => toggleCategoria(categoria)}
+                >
+                  <View style={styles.dropdownItemContent}>
+                    <View
+                      style={[
+                        styles.checkbox,
+                        categoriasSelecionadas.includes(categoria) &&
+                          styles.checkboxSelected,
+                      ]}
+                    >
+                      {categoriasSelecionadas.includes(categoria) && (
+                        <Ionicons
+                          name="checkmark"
+                          size={14}
+                          color="#FFF"
+                        />
+                      )}
+                    </View>
+                    <Text
+                      style={[
+                        styles.dropdownItemText,
+                        categoriasSelecionadas.includes(categoria) &&
+                          styles.dropdownItemTextSelected,
+                      ]}
+                    >
+                      {categoria}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
         </View>
 
         {/* Descrição */}
@@ -378,34 +499,83 @@ const styles = StyleSheet.create({
   tipoTextSelected: {
     color: "#7D3CFF",
   },
-  categoriasContainer: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 10,
-  },
-  categoriaChip: {
+
+  // Dropdown Styles
+  dropdownButton: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    justifyContent: "space-between",
+    backgroundColor: "#FFF",
     paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 20,
+    paddingVertical: 14,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+    gap: 10,
+  },
+  dropdownButtonContent: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  dropdownButtonText: {
+    flex: 1,
+  },
+  dropdownLabel: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: "#1F2937",
+  },
+  dropdownSelectedText: {
+    fontSize: 12,
+    color: "#6B7280",
+    marginTop: 2,
+  },
+  dropdownMenuOpen: {
+    backgroundColor: "#FFF",
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+    marginTop: 4,
+    overflow: "hidden",
+  },
+  dropdownItem: {
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: "#F3F4F6",
+  },
+  dropdownItemContent: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  checkbox: {
+    width: 20,
+    height: 20,
+    borderRadius: 4,
     borderWidth: 2,
     borderColor: "#E5E7EB",
     backgroundColor: "#FFF",
+    justifyContent: "center",
+    alignItems: "center",
   },
-  categoriaChipSelected: {
-    borderColor: "#7D3CFF",
-    backgroundColor: "#F5F3FF",
+  checkboxSelected: {
+    backgroundColor: "#6D4AFF",
+    borderColor: "#6D4AFF",
   },
-  categoriaText: {
+  dropdownItemText: {
     fontSize: 14,
-    fontWeight: "600",
     color: "#6B7280",
+    fontWeight: "500",
+    flex: 1,
   },
-  categoriaTextSelected: {
-    color: "#7D3CFF",
+  dropdownItemTextSelected: {
+    color: "#1F2937",
+    fontWeight: "600",
   },
+
   createButton: {
     backgroundColor: "#7D3CFF",
     padding: 16,

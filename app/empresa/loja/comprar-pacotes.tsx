@@ -1,133 +1,81 @@
 // app/empresa/loja/comprar-pacotes.tsx
-// Tela de compra de pacotes de promoções para lojas
-
 import React, { useState, useEffect } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Alert, ActivityIndicator, ScrollView } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Alert, ActivityIndicator, ScrollView, Linking } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/context/AuthContext';
 import AppHeader from '@/components/AppHeader';
 
-const PACOTES = [
-  { 
-    id: 1, 
-    quantidade: 10, 
-    preco: 9.90, 
-    economia: 0,
-    descricao: 'Pacote Básico'
-  },
-  { 
-    id: 2, 
-    quantidade: 20, 
-    preco: 14.90, 
-    economia: 25,
-    descricao: 'Pacote Popular',
-    popular: true
-  },
-  { 
-    id: 3, 
-    quantidade: 50, 
-    preco: 29.90, 
-    economia: 40,
-    descricao: 'Pacote Premium'
-  },
-];
+const PACOTE = {
+  id: 'pacote-10',
+  quantidade: 10,
+  valor: 9.90,
+  descricao: '+10 Promoções Extras',
+};
 
-export default function ComprarPacotesScreen() {
+export default function ComprarPacotesLojaScreen() {
   const router = useRouter();
   const { user } = useAuth();
   const [saldo, setSaldo] = useState(0);
   const [loading, setLoading] = useState(true);
   const [comprando, setComprando] = useState(false);
-  const [isPremium, setIsPremium] = useState(false);
 
   useEffect(() => {
-    verificarPlanoECarregarSaldo();
-  }, []);
+    if (user) {
+      carregarSaldo();
+    } else {
+      setLoading(false);
+    }
+  }, [user]);
 
-  async function verificarPlanoECarregarSaldo() {
+  async function carregarSaldo() {
     try {
       setLoading(true);
 
-      // Verificar se é Premium
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('plan_type')
-        .eq('id', user?.id)
+      const hoje = new Date();
+      const mes = hoje.getMonth() + 1;
+      const ano = hoje.getFullYear();
+
+      const { data: limite } = await supabase
+        .from('loja_promocoes_limite')
+        .select('promocoes_usadas, promocoes_avulsas')
+        .eq('loja_id', user?.id)
+        .eq('mes', mes)
+        .eq('ano', ano)
         .single();
 
-      const premium = profile?.plan_type === 'premium';
-      setIsPremium(premium);
-
-      if (!premium) {
-        Alert.alert(
-          'Plano Premium Necessário',
-          'Você precisa ser Premium para comprar pacotes extras de promoções.',
-          [
-            { text: 'OK', onPress: () => router.back() },
-            { text: 'Ver Premium', onPress: () => router.push('/premium') }
-          ]
-        );
-        return;
-      }
-
-      // Carregar saldo
-      await carregarSaldo();
+      setSaldo(limite?.promocoes_avulsas || 0);
     } catch (error) {
-      Alert.alert('Erro', 'Não foi possível verificar seu plano');
+      console.error('Erro ao carregar saldo:', error);
     } finally {
       setLoading(false);
     }
   }
 
-  async function carregarSaldo() {
+  async function handleComprar() {
     try {
-      const { data, error } = await supabase.rpc('verificar_saldo_pacotes', {
-        p_usuario_id: user?.id,
-        p_tipo: 'promocoes'
+      setComprando(true);
+
+      const { data: paymentData, error: paymentError } = await supabase.functions.invoke('create-payment', {
+        body: {
+          usuario_id: user?.id,
+          tipo: 'promocoes',
+          quantidade: PACOTE.quantidade,
+          valor: PACOTE.valor,
+          descricao: PACOTE.descricao,
+        },
       });
 
-      if (error) throw error;
-      setSaldo(data || 20); // 20 é o saldo mensal padrão para Premium
-    } catch (error) {
-    }
-  }
+      if (paymentError) throw paymentError;
 
-  async function handleComprar(pacote: typeof PACOTES[0]) {
-    Alert.alert(
-      'Confirmar compra',
-      `Comprar pacote de ${pacote.quantidade} promoções por R$ ${pacote.preco.toFixed(2)}?`,
-      [
-        { text: 'Cancelar', style: 'cancel' },
-        { text: 'Comprar', onPress: () => processarCompra(pacote) }
-      ]
-    );
-  }
-
-  async function processarCompra(pacote: typeof PACOTES[0]) {
-    setComprando(true);
-    try {
-      // Aqui você integraria com o sistema de pagamento (Mercado Pago, Stripe, etc)
-      // Por enquanto, vamos simular a compra para testes
-      
-      const { data, error } = await supabase.rpc('adicionar_pacote', {
-        p_usuario_id: user?.id,
-        p_tipo: 'promocoes',
-        p_quantidade: pacote.quantidade,
-        p_valor_pago: pacote.preco,
-        p_dias_validade: null // Sem expiração
-      });
-
-      if (error) throw error;
-
-      Alert.alert(
-        'Sucesso!', 
-        `Pacote de ${pacote.quantidade} promoções adicionado ao seu saldo!`,
-        [{ text: 'OK', onPress: () => carregarSaldo() }]
-      );
-    } catch (error) {
-      Alert.alert('Erro', 'Não foi possível processar a compra. Tente novamente.');
+      if (paymentData?.payment_url) {
+        await Linking.openURL(paymentData.payment_url);
+        setTimeout(() => carregarSaldo(), 3000);
+      }
+    } catch (error: any) {
+      console.error('Erro ao processar compra:', error);
+      Alert.alert('Erro', error.message || 'Não foi possível processar a compra');
     } finally {
       setComprando(false);
     }
@@ -136,118 +84,87 @@ export default function ComprarPacotesScreen() {
   if (loading) {
     return (
       <View style={styles.container}>
-        <AppHeader title="Carregando..." showBackButton />
+        <AppHeader title="Comprar Pacotes" showBack />
         <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color="#6200ee" />
+          <ActivityIndicator size="large" color="#6D4AFF" />
         </View>
       </View>
     );
   }
 
-  if (!isPremium) {
-    return null; // O alerta já foi exibido
-  }
-
   return (
     <View style={styles.container}>
-      <AppHeader title="Comprar Pacotes" showBackButton />
-      
-      <ScrollView style={styles.scrollView} showsVerticalScrollIndicator={false}>
+      <AppHeader title="Comprar Pacotes" showBack />
+
+      <ScrollView style={styles.scrollView} contentContainerStyle={styles.scrollContent}>
         {/* Saldo Atual */}
         <View style={styles.saldoContainer}>
-          <Ionicons name="gift-outline" size={40} color="#6200ee" />
-          <Text style={styles.saldoLabel}>Saldo atual de promoções:</Text>
-          <Text style={styles.saldoValor}>{saldo}</Text>
-          <Text style={styles.saldoInfo}>
-            Você tem 20 promoções/mês incluídas no Premium
-          </Text>
-        </View>
-
-        {/* Informações */}
-        <View style={styles.infoCard}>
-          <Ionicons name="information-circle" size={24} color="#6200ee" />
-          <View style={styles.infoTextContainer}>
-            <Text style={styles.infoTitle}>Como funciona?</Text>
-            <Text style={styles.infoText}>
-              • Seu plano Premium inclui 20 promoções por mês{'\n'}
-              • Compre pacotes extras quando precisar de mais{'\n'}
-              • Pacotes extras não expiram{'\n'}
-              • Use quando quiser, sem pressa
-            </Text>
+          <View style={styles.saldoCard}>
+            <Ionicons name="wallet" size={24} color="#6D4AFF" />
+            <View style={styles.saldoTexto}>
+              <Text style={styles.saldoLabel}>Promoções Avulsas</Text>
+              <Text style={styles.saldoValor}>{saldo}</Text>
+            </View>
           </View>
         </View>
 
-        {/* Título dos Pacotes */}
-        <Text style={styles.sectionTitle}>Pacotes Disponíveis</Text>
-
-        {/* Pacotes */}
-        <View style={styles.pacotesContainer}>
-          {PACOTES.map((pacote) => (
-            <View
-              key={pacote.id}
-              style={[
-                styles.pacoteCard,
-                pacote.popular && styles.pacoteCardPopular
-              ]}
-            >
-              {pacote.economia > 0 && (
-                <View style={styles.economiaTag}>
-                  <Text style={styles.economiaText}>-{pacote.economia}%</Text>
-                </View>
-              )}
-
-              {pacote.popular && (
-                <View style={styles.popularTag}>
-                  <Ionicons name="star" size={12} color="#FFD700" />
-                  <Text style={styles.popularText}>MAIS VENDIDO</Text>
-                </View>
-              )}
-              
-              <Text style={styles.pacoteDescricao}>{pacote.descricao}</Text>
-              <Text style={styles.pacoteQuantidade}>+{pacote.quantidade}</Text>
-              <Text style={styles.pacoteLabel}>promoções extras</Text>
-              
-              <View style={styles.precoContainer}>
-                <Text style={styles.precoLabel}>R$</Text>
-                <Text style={styles.precoValor}>{pacote.preco.toFixed(2)}</Text>
+        {/* Pacote */}
+        <View style={styles.pacoteContainer}>
+          <View style={styles.pacoteCard}>
+            <View style={styles.pacoteHeader}>
+              <View>
+                <Text style={styles.pacoteQuantidade}>+{PACOTE.quantidade}</Text>
+                <Text style={styles.pacoteLabel}>Promoções</Text>
               </View>
-
-              {pacote.economia > 0 && (
-                <Text style={styles.economiaInfo}>
-                  Economize {pacote.economia}%
-                </Text>
-              )}
-              
-              <TouchableOpacity
-                style={[
-                  styles.comprarButton,
-                  pacote.popular && styles.comprarButtonPopular
-                ]}
-                onPress={() => handleComprar(pacote)}
-                disabled={comprando}
-              >
-                {comprando ? (
-                  <ActivityIndicator color="#fff" size="small" />
-                ) : (
-                  <>
-                    <Ionicons name="cart" size={20} color="#fff" />
-                    <Text style={styles.comprarButtonText}>Comprar</Text>
-                  </>
-                )}
-              </TouchableOpacity>
+              <View style={styles.pacotePreco}>
+                <Text style={styles.pacoteValor}>R$ {PACOTE.valor.toFixed(2)}</Text>
+              </View>
             </View>
-          ))}
+
+            <Text style={styles.pacoteDescricao}>{PACOTE.descricao}</Text>
+
+            <TouchableOpacity
+              style={[styles.pacoteBotao, comprando && styles.pacoteBotaoDisabled]}
+              onPress={handleComprar}
+              disabled={comprando}
+            >
+              {comprando ? (
+                <ActivityIndicator size="small" color="#FFF" />
+              ) : (
+                <>
+                  <Ionicons name="card" size={18} color="#FFF" />
+                  <Text style={styles.pacoteBotaoTexto}>Comprar Agora</Text>
+                </>
+              )}
+            </TouchableOpacity>
+          </View>
         </View>
 
-        {/* Rodapé */}
-        <View style={styles.footer}>
-          <Ionicons name="shield-checkmark" size={20} color="#10B981" />
-          <Text style={styles.footerText}>
-            Pagamento 100% seguro via Mercado Pago
-          </Text>
-        </View>
+        {/* FAQ */}
+        <View style={styles.faqContainer}>
+          <Text style={styles.faqTitulo}>Dúvidas Frequentes</Text>
 
-        <View style={{ height: 40 }} />
+          <View style={styles.faqItem}>
+            <Text style={styles.faqPergunta}>Como funciona a compra?</Text>
+            <Text style={styles.faqResposta}>
+              Você será redirecionado para o Mercado Pago para completar o pagamento. Após confirmar, as promoções serão adicionadas à sua conta automaticamente.
+            </Text>
+          </View>
+
+          <View style={styles.faqItem}>
+            <Text style={styles.faqPergunta}>Quanto tempo leva para receber?</Text>
+            <Text style={styles.faqResposta}>
+              As promoções são adicionadas instantaneamente após a confirmação do pagamento.
+            </Text>
+          </View>
+
+          <View style={styles.faqItem}>
+            <Text style={styles.faqPergunta}>Posso cancelar a compra?</Text>
+            <Text style={styles.faqResposta}>
+              Você pode cancelar antes de confirmar o pagamento no Mercado Pago. Após a confirmação, não é possível cancelar.
+            </Text>
+          </View>
+        </View>
       </ScrollView>
     </View>
   );
@@ -256,186 +173,96 @@ export default function ComprarPacotesScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f5f5f5',
-  },
-  scrollView: {
-    flex: 1,
+    backgroundColor: '#F9FAFB',
   },
   loadingContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
   },
-  saldoContainer: {
-    backgroundColor: '#fff',
-    padding: 24,
-    alignItems: 'center',
-    marginBottom: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: '#e0e0e0',
-  },
-  saldoLabel: {
-    fontSize: 16,
-    color: '#666',
-    marginTop: 12,
-  },
-  saldoValor: {
-    fontSize: 48,
-    fontWeight: 'bold',
-    color: '#6200ee',
-    marginTop: 4,
-  },
-  saldoInfo: {
-    fontSize: 13,
-    color: '#999',
-    marginTop: 8,
-    textAlign: 'center',
-  },
-  infoCard: {
-    backgroundColor: '#EEF2FF',
-    flexDirection: 'row',
-    padding: 16,
-    marginHorizontal: 16,
-    marginBottom: 24,
-    borderRadius: 12,
-    gap: 12,
-  },
-  infoTextContainer: {
+  scrollView: {
     flex: 1,
   },
-  infoTitle: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: '#6200ee',
-    marginBottom: 8,
-  },
-  infoText: {
-    fontSize: 14,
-    color: '#666',
-    lineHeight: 20,
-  },
-  sectionTitle: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: '#333',
-    marginHorizontal: 16,
-    marginBottom: 16,
-  },
-  pacotesContainer: {
+  scrollContent: {
     paddingHorizontal: 16,
-    gap: 16,
+    paddingVertical: 16,
+    gap: 20,
+  },
+
+  saldoContainer: {
+    gap: 12,
+  },
+  saldoCard: {
+    backgroundColor: '#FFF',
+    borderRadius: 12,
+    padding: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+  },
+  saldoTexto: {
+    flex: 1,
+  },
+  saldoLabel: {
+    fontSize: 12,
+    color: '#6B7280',
+  },
+  saldoValor: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: '#6D4AFF',
+    marginTop: 2,
+  },
+
+  pacoteContainer: {
+    gap: 12,
   },
   pacoteCard: {
-    backgroundColor: '#fff',
-    borderRadius: 16,
-    padding: 24,
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 3,
-    borderWidth: 2,
-    borderColor: 'transparent',
+    backgroundColor: '#FFF',
+    borderRadius: 14,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    gap: 12,
   },
-  pacoteCardPopular: {
-    borderColor: '#6200ee',
-    backgroundColor: '#FAFAFA',
-  },
-  economiaTag: {
-    position: 'absolute',
-    top: 12,
-    right: 12,
-    backgroundColor: '#10B981',
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  economiaText: {
-    color: '#fff',
-    fontSize: 12,
-    fontWeight: 'bold',
-  },
-  popularTag: {
+
+  pacoteHeader: {
     flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: '#6200ee',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
-    marginBottom: 12,
-    gap: 4,
   },
-  popularText: {
-    color: '#fff',
-    fontSize: 11,
-    fontWeight: 'bold',
-  },
-  pacoteDescricao: {
-    fontSize: 14,
-    color: '#666',
-    marginBottom: 8,
-  },
-  pacoteQuantidade: {
-    fontSize: 48,
-    fontWeight: 'bold',
-    color: '#6200ee',
-  },
-  pacoteLabel: {
-    fontSize: 16,
-    color: '#666',
-    marginBottom: 16,
-  },
-  precoContainer: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    marginBottom: 8,
-  },
-  precoLabel: {
-    fontSize: 20,
-    color: '#333',
-    marginTop: 4,
-  },
-  precoValor: {
-    fontSize: 32,
-    fontWeight: 'bold',
-    color: '#333',
-  },
-  economiaInfo: {
-    fontSize: 13,
-    color: '#10B981',
-    fontWeight: '600',
-    marginBottom: 16,
-  },
-  comprarButton: {
-    backgroundColor: '#6200ee',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 12,
-    paddingVertical: 14,
-    paddingHorizontal: 32,
-    width: '100%',
-    gap: 8,
-  },
-  comprarButtonPopular: {
-    backgroundColor: '#5A00D6',
-  },
-  comprarButtonText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
-  footer: {
+  pacoteQuantidade: { fontSize: 20, fontWeight: '800', color: '#6D4AFF' },
+  pacoteLabel: { fontSize: 12, color: '#6B7280', marginTop: 2 },
+  pacotePreco: { alignItems: 'flex-end' },
+  pacoteValor: { fontSize: 16, fontWeight: '700', color: '#1F2937' },
+
+  pacoteDescricao: { fontSize: 13, color: '#6B7280' },
+
+  pacoteBotao: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    marginTop: 24,
-    paddingHorizontal: 16,
+    backgroundColor: '#6D4AFF',
+    paddingVertical: 12,
+    borderRadius: 10,
   },
-  footerText: {
-    fontSize: 13,
-    color: '#666',
+  pacoteBotaoDisabled: { opacity: 0.6 },
+  pacoteBotaoTexto: { color: '#FFF', fontSize: 14, fontWeight: '700' },
+
+  faqContainer: { gap: 12, marginTop: 8 },
+  faqTitulo: { fontSize: 16, fontWeight: '700', color: '#1F2937' },
+
+  faqItem: {
+    backgroundColor: '#FFF',
+    borderRadius: 12,
+    padding: 14,
+    gap: 6,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
   },
+  faqPergunta: { fontSize: 13, fontWeight: '700', color: '#1F2937' },
+  faqResposta: { fontSize: 12, color: '#6B7280', lineHeight: 16 },
 });

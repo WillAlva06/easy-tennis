@@ -17,14 +17,17 @@ interface EloInfoModalProps {
   visible: boolean;
   onClose: () => void;
   currentElo?: number;
+  currentEloDuplas?: number;
 }
 
 export default function EloInfoModal({
   visible,
   onClose,
   currentElo,
+  currentEloDuplas,
 }: EloInfoModalProps) {
   const categoriaAtual = currentElo ? getCategoriaByElo(currentElo) : null;
+  const categoriaAtualDuplas = currentEloDuplas ? getCategoriaByElo(currentEloDuplas) : null;
 
   const categorias = [
     { nome: "Iniciante", min: 0, max: 999, cor: "#9CA3AF", icon: "leaf" },
@@ -77,17 +80,38 @@ export default function EloInfoModal({
               </Text>
             </View>
 
-            {/* Seu ELO */}
-            {currentElo && (
+            {/* Seu ELO Atual - Simples e Duplas lado a lado */}
+            {(currentElo || currentEloDuplas) && (
               <View style={styles.currentEloSection}>
                 <Text style={styles.sectionTitle}>📊 Seu ELO Atual</Text>
                 <View style={styles.currentEloCard}>
-                  <View style={styles.currentEloRow}>
-                    <Ionicons name="trophy" size={24} color="#6D4AFF" />
-                    <Text style={styles.currentEloValue}>{currentElo}</Text>
-                    <Text style={styles.currentEloLabel}>ELO</Text>
+                  {/* ELO Simples */}
+                  <View style={{ flex: 1, alignItems: 'center' }}>
+                    <Ionicons name="person" size={20} color="#6D4AFF" style={{ marginBottom: 6 }} />
+                    <View style={styles.currentEloRow}>
+                      <Text style={styles.currentEloValue}>{currentElo || 1000}</Text>
+                      <Text style={styles.currentEloLabel}>ELO</Text>
+                    </View>
+                    <Text style={styles.currentEloCategory}>{categoriaAtual || "Básico"}</Text>
+                    <Text style={{ fontSize: 11, color: '#999', marginTop: 2 }}>Simples</Text>
                   </View>
-                  <Text style={styles.currentEloCategory}>{categoriaAtual}</Text>
+
+                  {/* Divisor vertical */}
+                  <View style={{ width: 1, height: 80, backgroundColor: '#E5E7EB', marginHorizontal: 8 }} />
+
+                  {/* ELO Duplas */}
+                  <View style={{ flex: 1, alignItems: 'center' }}>
+                    <View style={{ flexDirection: 'row', marginBottom: 6 }}>
+                      <Ionicons name="person" size={16} color="#6D4AFF" style={{ marginRight: -4 }} />
+                      <Ionicons name="person" size={16} color="#6D4AFF" />
+                    </View>
+                    <View style={styles.currentEloRow}>
+                      <Text style={styles.currentEloValue}>{currentEloDuplas || 1000}</Text>
+                      <Text style={styles.currentEloLabel}>ELO</Text>
+                    </View>
+                    <Text style={styles.currentEloCategory}>{categoriaAtualDuplas || "Básico"}</Text>
+                    <Text style={{ fontSize: 11, color: '#999', marginTop: 2 }}>Duplas</Text>
+                  </View>
                 </View>
               </View>
             )}
@@ -263,30 +287,32 @@ const styles = StyleSheet.create({
     backgroundColor: "#F9FAFB",
     borderRadius: 16,
     padding: 20,
-    alignItems: "center",
+    flexDirection: 'row',
+    alignItems: 'center',
     borderWidth: 2,
     borderColor: "#6D4AFF",
   },
   currentEloRow: {
     flexDirection: "row",
     alignItems: "baseline",
-    gap: 8,
+    gap: 4,
   },
   currentEloValue: {
-    fontSize: 32,
+    fontSize: 28,
     fontWeight: "800",
     color: "#6D4AFF",
   },
   currentEloLabel: {
-    fontSize: 16,
+    fontSize: 14,
     fontWeight: "600",
     color: "#6B7280",
   },
   currentEloCategory: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: "600",
     color: "#4B5563",
-    marginTop: 8,
+    marginTop: 4,
+    textAlign: 'center',
   },
   categoryRow: {
     flexDirection: "row",

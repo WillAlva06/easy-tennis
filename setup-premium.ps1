@@ -1,9 +1,9 @@
 # ========================================
-# Easy Tennis - Script de Instalação
+# +Tennis - Script de Instalação
 # Sistema Premium, XP e Empresas
 # ========================================
 
-Write-Host "🎾 EASY TENNIS - INSTALAÇÃO AUTOMÁTICA" -ForegroundColor Cyan
+Write-Host "🎾 +TENNIS - INSTALAÇÃO AUTOMÁTICA" -ForegroundColor Cyan
 Write-Host "========================================`n" -ForegroundColor Cyan
 
 # Verificar se está na pasta correta

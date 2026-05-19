@@ -54,7 +54,7 @@ export default function PerfilProfessorScreen() {
   const [fotoSupabaseUrl, setFotoSupabaseUrl] = useState(""); // URL definitiva do Supabase
   const [categorias, setCategorias] = useState<string[]>([]);
   const [especialidades, setEspecialidades] = useState<string[]>([]);
-  const [cbt, setCbt] = useState("");
+  const [chavePix, setChavePix] = useState("");
   const [precoHora, setPrecoHora] = useState("");
   const [whatsapp, setWhatsapp] = useState("");
   const [bio, setBio] = useState("");
@@ -94,7 +94,7 @@ export default function PerfilProfessorScreen() {
         setFotoSupabaseUrl(fotoUrl);
         setCategorias(data.professor_categorias || []);
         setEspecialidades(data.professor_especialidades || []);
-        setCbt(data.professor_cbt || "");
+        setChavePix(data.professor_chave_pix || "");
         setPrecoHora(data.professor_preco_hora?.toString() || "");
         setWhatsapp(data.professor_whatsapp || "");
         setBio(data.bio || "");
@@ -142,7 +142,7 @@ export default function PerfilProfessorScreen() {
         foto_url: urlFinal, // 🆕 Salva URL do Supabase, não URI local
         professor_categorias: categorias,
         professor_especialidades: especialidades,
-        professor_cbt: cbt.trim(),
+        professor_chave_pix: chavePix.trim(),
         professor_preco_hora: precoHora ? parseFloat(precoHora) : null,
         professor_whatsapp: whatsapp.trim(),
         bio: bio.trim(),
@@ -449,14 +449,14 @@ export default function PerfilProfessorScreen() {
           </View>
         </View>
 
-        {/* CBT */}
+        {/* Chave PIX */}
         <View style={styles.inputGroup}>
-          <Text style={styles.label}>Registro CBT (Confederação Brasileira de Tênis)</Text>
+          <Text style={styles.label}>Chave PIX</Text>
           <TextInput
             style={styles.input}
-            placeholder="Número do registro CBT"
-            value={cbt}
-            onChangeText={setCbt}
+            placeholder="CPF, Email, Telefone ou Chave Aleatória"
+            value={chavePix}
+            onChangeText={setChavePix}
           />
         </View>
 

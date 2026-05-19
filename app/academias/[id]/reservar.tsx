@@ -1,4 +1,5 @@
-// app/academias/[id]/reservar.tsx - VERSÃO COM BOTÃO FIXO E MODAL
+// app/academias/[id]/reservar.tsx - VERSÃO COM MÚLTIPLOS HORÁRIOS
+// ✅ CORRIGIDO: Formatação de data sem conversão UTC
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
@@ -15,6 +16,8 @@ import {
 import AppHeader from "../../../components/AppHeader";
 import { supabase } from "../../../lib/supabase";
 import BottomTabBar from "@/components/BottomTabBar";
+import { sendEventConfirmationEmail } from "../../../services/emailService";
+
 
 interface Quadra {
   id: string;
@@ -32,7 +35,7 @@ interface Quadra {
 interface HorarioDisponivel {
   hora: string;
   disponivel: boolean;
-  motivo?: string; // "reservado", "bloqueado", "fora_funcionamento"
+  motivo?: string;
   periodo: "manha" | "tarde" | "noite";
 }
 
@@ -54,6 +57,7 @@ const HORARIOS = [
   { hora: "20:00", periodo: "noite" },
   { hora: "21:00", periodo: "noite" },
   { hora: "22:00", periodo: "noite" },
+  { hora: "23:00", periodo: "noite" },
 ] as const;
 
 const DIAS_SEMANA = [
@@ -66,6 +70,14 @@ const DIAS_SEMANA = [
   "sabado",
 ];
 
+// ✅ NOVO: Função para formatar data sem conversão UTC
+function formatarDataParaBanco(data: Date): string {
+  const ano = data.getFullYear();
+  const mes = String(data.getMonth() + 1).padStart(2, "0");
+  const dia = String(data.getDate()).padStart(2, "0");
+  return `${ano}-${mes}-${dia}`;
+}
+
 export default function ReservarQuadraScreen() {
   const { id: academiaId } = useLocalSearchParams();
   const router = useRouter();
@@ -74,12 +86,15 @@ export default function ReservarQuadraScreen() {
   const [quadras, setQuadras] = useState<Quadra[]>([]);
   const [quadraSelecionada, setQuadraSelecionada] = useState<string | null>(null);
   const [dataSelecionada, setDataSelecionada] = useState(new Date());
-  const [horarioSelecionado, setHorarioSelecionado] = useState<string | null>(null);
+  const [horariosSelecionados, setHorariosSelecionados] = useState<string[]>([]);
   const [horariosDisponiveis, setHorariosDisponiveis] = useState<HorarioDisponivel[]>([]);
   const [modalVisible, setModalVisible] = useState(false);
+  const [academiaUserId, setAcademiaUserId] = useState<string | null>(null);
+  const [notificacaoEnviada, setNotificacaoEnviada] = useState(false);
 
   useEffect(() => {
     carregarQuadras();
+    carregarAcademiaUserId();
   }, []);
 
   useEffect(() => {
@@ -88,13 +103,35 @@ export default function ReservarQuadraScreen() {
     }
   }, [quadraSelecionada, dataSelecionada]);
 
+  async function carregarAcademiaUserId() {
+    try {
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("id")
+        .eq("id", academiaId)
+        .single();
+
+      if (error) {
+        console.error("❌ Erro ao buscar academia user_id:", error);
+        return;
+      }
+
+      if (data?.id) {
+        setAcademiaUserId(data.id);
+        console.log("✅ Academia user_id carregado:", data.id.substring(0, 8) + "...");
+      }
+    } catch (error) {
+      console.error("❌ Erro ao carregar academia user_id:", error);
+    }
+  }
+
   async function carregarQuadras() {
     try {
       setLoading(true);
       const { data, error } = await supabase
         .from("quadras")
         .select("*")
-        .eq("empresa_id", academiaId)
+        .eq("academia_id", academiaId)
         .eq("ativa", true)
         .order("nome");
 
@@ -115,20 +152,28 @@ export default function ReservarQuadraScreen() {
       const quadra = quadras.find((q) => q.id === quadraSelecionada);
       if (!quadra) return;
 
-      const dataStr = dataSelecionada.toISOString().split("T")[0];
+      // ✅ CORRIGIDO: Usar função de formatação sem UTC
+      const dataStr = formatarDataParaBanco(dataSelecionada);
       const diaSemana = DIAS_SEMANA[dataSelecionada.getDay()];
 
-      // Buscar reservas existentes
+      console.log("🔍 Buscando reservas para:", { dataStr, quadraSelecionada });
+
+      // ✅ CORRIGIDO: Buscar usando timestamps em GMT-3
+      const inicioData = `${dataStr}T00:00:00-03:00`;  // GMT-3
+      const fimData = `${dataStr}T23:59:59-03:00`;     // GMT-3
+      
       const { data: reservas, error: reservasError } = await supabase
         .from("reservas")
         .select("horario")
         .eq("quadra_id", quadraSelecionada)
-        .eq("data", dataStr)
+        .gte("horario", inicioData)
+        .lt("horario", fimData)
         .in("status", ["pendente", "confirmada"]);
 
       if (reservasError) throw reservasError;
 
-      // Buscar bloqueios
+      console.log("📋 Reservas encontradas:", reservas?.length || 0, reservas);
+
       const { data: bloqueios, error: bloqueiosError } = await supabase
         .from("bloqueios_horarios")
         .select("horario")
@@ -137,32 +182,104 @@ export default function ReservarQuadraScreen() {
 
       if (bloqueiosError) throw bloqueiosError;
 
+      // ✅ CORRIGIDO: Extrair hora com conversão de timezone se necessário
+      // Se tem +00:00 (UTC), converter para GMT-3
+      // Se tem -03:00 (GMT-3), extrair direto
       const horariosReservados = new Set(
-        reservas?.map((r) => r.horario.substring(0, 5)) || []
+        reservas?.map((r) => {
+          const horarioStr = r.horario;
+          
+          // Se tem +00:00 (UTC), JavaScript já converte para timezone local
+          if (horarioStr.includes('+00:00')) {
+            const date = new Date(horarioStr);
+            const horas = String(date.getHours()).padStart(2, '0');
+            const minutos = String(date.getMinutes()).padStart(2, '0');
+            return `${horas}:${minutos}`;
+          }
+          
+          // Se tem -03:00 (GMT-3), extrair direto
+          const match = horarioStr.match(/T(\d{2}):(\d{2}):/);
+          if (match) {
+            return `${match[1]}:${match[2]}`;
+          }
+          return "";
+        }).filter(Boolean) || []
       );
+      // ✅ CORRIGIDO: Extrair hora com conversão de timezone se necessário
+      // Se tem +00:00 (UTC), converter para GMT-3
+      // Se tem -03:00 (GMT-3), extrair direto
       const horariosBloqueados = new Set(
-        bloqueios?.map((b) => b.horario.substring(0, 5)) || []
+        bloqueios?.map((b) => {
+          const horarioStr = b.horario;
+          
+          // Se tem +00:00 (UTC), JavaScript já converte para timezone local
+          if (horarioStr.includes('+00:00')) {
+            const date = new Date(horarioStr);
+            const horas = String(date.getHours()).padStart(2, '0');
+            const minutos = String(date.getMinutes()).padStart(2, '0');
+            return `${horas}:${minutos}`;
+          }
+          
+          // Se tem -03:00 (GMT-3), extrair direto
+          const match = horarioStr.match(/T(\d{2}):(\d{2}):/);
+          if (match) {
+            return `${match[1]}:${match[2]}`;
+          }
+          return "";
+        }).filter(Boolean) || []
       );
 
-      // Verificar horário de funcionamento
+      console.log("🟠 Horários Reservados (Set):", Array.from(horariosReservados));
+      console.log("🔴 Horários Bloqueados (Set):", Array.from(horariosBloqueados));
+
       const funcionamento = quadra.horarios_funcionamento?.[diaSemana];
 
+      // ✅ CORRIGIDO: Comparar datas como strings (YYYY-MM-DD)
+      const hoje = new Date();
+      const dataHojeStr = formatarDataParaBanco(hoje);
+      const ehHoje = dataStr === dataHojeStr;
+      
+      const agora = new Date();
+      
+      // ✅ CORRIGIDO: Converter para minutos totais do dia (ignorar timezone)
+      // Isso funciona porque comparamos "minutos desde meia-noite"
+      const minutosAgora = agora.getHours() * 60 + agora.getMinutes();
+      
+      console.log("🕐 Debug - Comparação de data:", { dataStr, dataHojeStr, ehHoje, minutosAgora });
+
       const horarios: HorarioDisponivel[] = HORARIOS.map((h) => {
-        if (horariosReservados.has(h.hora)) {
-          return { ...h, disponivel: false, motivo: "reservado" };
-        }
-        if (horariosBloqueados.has(h.hora)) {
-          return { ...h, disponivel: false, motivo: "bloqueado" };
-        }
+        const [horaStr, minStr] = h.hora.split(":");
+        const horaNum = parseInt(horaStr);
+        const minNum = parseInt(minStr);
+        const minutosHorario = horaNum * 60 + minNum;
+
+        // ✅ CORRIGIDO: Verificar funcionamento PRIMEIRO
         if (funcionamento) {
-          const horaNum = parseInt(h.hora.split(":")[0]);
           const inicioNum = parseInt(funcionamento.inicio.split(":")[0]);
           const fimNum = parseInt(funcionamento.fim.split(":")[0]);
 
-          if (horaNum < inicioNum || horaNum >= fimNum) {
+          // Se fim é 21:00, permite 20:00 (que vai até 21:00)
+          if (horaNum < inicioNum || horaNum > fimNum) {
             return { ...h, disponivel: false, motivo: "fora_funcionamento" };
           }
         }
+
+        // ✅ DEPOIS verificar se está bloqueado
+        if (horariosBloqueados.has(h.hora)) {
+          return { ...h, disponivel: false, motivo: "bloqueado" };
+        }
+
+        // ✅ DEPOIS verificar se está reservado
+        if (horariosReservados.has(h.hora)) {
+          return { ...h, disponivel: false, motivo: "reservado" };
+        }
+
+        // ✅ POR ÚLTIMO verificar se é passado (mais importante)
+        // Compara minutos totais do dia (funciona independente de timezone)
+        if (ehHoje && minutosHorario <= minutosAgora) {
+          return { ...h, disponivel: false, motivo: "passado" };
+        }
+
         return { ...h, disponivel: true };
       });
 
@@ -172,9 +289,55 @@ export default function ReservarQuadraScreen() {
     }
   }
 
+  function selecionarHorario(hora: string) {
+    // ✅ NOVO: Validar se o horário está disponível
+    const horarioDisponivel = horariosDisponiveis.find((h) => h.hora === hora);
+    if (horarioDisponivel && !horarioDisponivel.disponivel) {
+      Alert.alert("Horário indisponível", `Este horário não está disponível (${horarioDisponivel.motivo})`);
+      return;
+    }
+
+    const horarioIndex = horariosSelecionados.indexOf(hora);
+    
+    if (horarioIndex > -1) {
+      const novosHorarios = horariosSelecionados.filter((h) => h !== hora);
+      setHorariosSelecionados(novosHorarios);
+    } else {
+      const novosHorarios = [...horariosSelecionados, hora];
+      novosHorarios.sort();
+      
+      let saoConsecutivos = true;
+      if (novosHorarios.length > 1) {
+        for (let i = 1; i < novosHorarios.length; i++) {
+          const horaAtual = parseInt(novosHorarios[i].split(":")[0]);
+          const horaAnterior = parseInt(novosHorarios[i - 1].split(":")[0]);
+          
+          if (horaAtual - horaAnterior !== 1) {
+            saoConsecutivos = false;
+            break;
+          }
+        }
+      }
+      
+      if (!saoConsecutivos) {
+        Alert.alert(
+          "Horários não consecutivos",
+          "Os horários selecionados não são seguidos. Faça reservas separadas para cada período.",
+          [
+            { text: "Cancelar", onPress: () => {}, style: "cancel" },
+            { text: "Continuar", onPress: () => setHorariosSelecionados(novosHorarios) }
+          ]
+        );
+        return;
+      }
+      
+      setHorariosSelecionados(novosHorarios);
+    }
+  }
+
   async function confirmarReserva() {
-    if (!quadraSelecionada || !horarioSelecionado) {
-      Alert.alert("Atenção", "Selecione uma quadra e um horário");
+    if (!quadraSelecionada || horariosSelecionados.length === 0) {
+      Alert.alert("Atenção", "Selecione uma quadra e pelo menos um horário");
       return;
     }
 
@@ -185,29 +348,85 @@ export default function ReservarQuadraScreen() {
         return;
       }
 
+      const { data: profile } = await supabase
+        .from("profiles")
+        .select("name, email")
+        .eq("id", user.id)
+        .single();
+
       const quadra = quadras.find((q) => q.id === quadraSelecionada);
       if (!quadra) return;
 
-      const isNoturno = parseInt(horarioSelecionado.split(":")[0]) >= 18;
-      const valor = quadra.preco_hora + (isNoturno ? quadra.adicional_noturno : 0);
+      // ✅ CORRIGIDO: Usar função de formatação sem UTC
+      const dataFormatada = formatarDataParaBanco(dataSelecionada);
 
-      const { error } = await supabase.from("reservas").insert({
-        quadra_id: quadraSelecionada,
-        user_id: user.id,
-        empresa_id: academiaId,
-        data: dataSelecionada.toISOString().split("T")[0],
-        horario: horarioSelecionado,
-        valor,
-        status: "pendente",
+      const reservasParaCriar = horariosSelecionados.map((horario) => {
+        const isNoturno = parseInt(horario.split(":")[0]) >= 18;
+        const valor = quadra.preco_hora + (isNoturno ? quadra.adicional_noturno : 0);
+
+        // ✅ CORRIGIDO: Salvar com timezone GMT-3 (-03:00)
+        const timestampGMT3 = `${dataFormatada}T${horario}:00-03:00`;
+
+        return {
+          quadra_id: quadraSelecionada,
+          user_id: user.id,
+          empresa_id: academiaId,
+          data: dataFormatada,
+          horario: timestampGMT3,
+          valor,
+          status: "pendente",
+        };
       });
 
+      const { data: reservasData, error } = await supabase
+        .from("reservas")
+        .insert(reservasParaCriar)
+        .select();
+
       if (error) throw error;
+
+      if (!notificacaoEnviada) {
+        setNotificacaoEnviada(true);
+        
+        try {
+          const primeiraReserva = reservasData?.[0];
+          if (primeiraReserva) {
+            const horaInicio = horariosSelecionados[0];
+            const ultimaHora = parseInt(horariosSelecionados[horariosSelecionados.length - 1].split(":")[0]);
+            const horaFim = `${(ultimaHora + 1).toString().padStart(2, "0")}:00`;
+            
+          }
+        } catch (error) {
+          console.error("❌ Erro:", error);
+        }
+      }
+
+      try {
+        const horaInicio = horariosSelecionados[0];
+        const ultimaHora2 = parseInt(horariosSelecionados[horariosSelecionados.length - 1].split(":")[0]);
+        const horaFim2 = `${(ultimaHora2 + 1).toString().padStart(2, "0")}:00`;
+        
+        await sendEventConfirmationEmail(
+          profile?.email || "",
+          profile?.name || "Jogador",
+          {
+            type: "evento",
+            title: `Reserva: ${quadra.nome} - ${quadra.tipo}`,
+            date: dataSelecionada.toLocaleDateString("pt-BR"),
+            time: `${horaInicio} até ${horaFim2}`,
+            location: "Academia",
+          }
+        );
+        console.log("✅ Email de confirmação enviado!");
+      } catch (emailError) {
+        console.error("❌ Erro ao enviar email:", emailError);
+      }
 
       setModalVisible(false);
 
       Alert.alert(
         "Sucesso! 🎾",
-        "Reserva solicitada! Aguarde a confirmação da academia.",
+        "Reserva solicitada! Você receberá um email com os detalhes.",
         [
           {
             text: "OK",
@@ -216,13 +435,12 @@ export default function ReservarQuadraScreen() {
         ]
       );
     } catch (error: any) {
-      
       setModalVisible(false);
+      setNotificacaoEnviada(false);
 
-      // Mensagem de erro mais específica
       if (error.code === '23505') {
         Alert.alert("Atenção", "Este horário já foi reservado. Por favor, escolha outro.");
-        carregarHorariosDisponiveis(); // Recarregar horários
+        carregarHorariosDisponiveis();
       } else {
         Alert.alert("Erro", "Não foi possível criar a reserva. Tente novamente.");
       }
@@ -233,7 +451,7 @@ export default function ReservarQuadraScreen() {
     const nova = new Date(dataSelecionada);
     nova.setDate(nova.getDate() + 1);
     setDataSelecionada(nova);
-    setHorarioSelecionado(null);
+    setHorariosSelecionados([]);
   }
 
   function diaAnterior() {
@@ -243,10 +461,13 @@ export default function ReservarQuadraScreen() {
     const nova = new Date(dataSelecionada);
     nova.setDate(nova.getDate() - 1);
     
-    if (nova >= hoje) {
-      setDataSelecionada(nova);
-      setHorarioSelecionado(null);
+    if (nova.getTime() < hoje.getTime()) {
+      Alert.alert("Atenção", "Não é possível reservar para datas passadas");
+      return;
     }
+    
+    setDataSelecionada(nova);
+    setHorariosSelecionados([]);
   }
 
   function formatarData(data: Date) {
@@ -267,6 +488,8 @@ export default function ReservarQuadraScreen() {
         return "Bloqueado pela academia";
       case "fora_funcionamento":
         return "Fora do horário de funcionamento";
+      case "passado":
+        return "Horário já passou";
       default:
         return "Indisponível";
     }
@@ -279,6 +502,7 @@ export default function ReservarQuadraScreen() {
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color="#6D4AFF" />
         </View>
+        <BottomTabBar />
       </View>
     );
   }
@@ -297,14 +521,22 @@ export default function ReservarQuadraScreen() {
   }
 
   const quadraAtual = quadras.find((q) => q.id === quadraSelecionada);
-  const mostrarBotaoFixo = quadraSelecionada && horarioSelecionado && quadraAtual;
+  const mostrarBotaoFixo = quadraSelecionada && horariosSelecionados.length > 0 && quadraAtual;
+  
+  let valorTotal = 0;
+  horariosSelecionados.forEach((horario) => {
+    const isNoturno = parseInt(horario.split(":")[0]) >= 18;
+    valorTotal += quadraAtual?.preco_hora || 0;
+    if (isNoturno) {
+      valorTotal += quadraAtual?.adicional_noturno || 0;
+    }
+  });
 
   return (
     <View style={styles.container}>
       <AppHeader title="Reservar Quadra" showBack showNotifications={false} />
       
       <ScrollView style={styles.scrollView}>
-        {/* Seleção de Quadra */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Escolha a Quadra</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false}>
@@ -317,7 +549,7 @@ export default function ReservarQuadraScreen() {
                 ]}
                 onPress={() => {
                   setQuadraSelecionada(quadra.id);
-                  setHorarioSelecionado(null);
+                  setHorariosSelecionados([]);
                 }}
               >
                 <Text style={styles.quadraNome}>{quadra.nome}</Text>
@@ -327,7 +559,7 @@ export default function ReservarQuadraScreen() {
                 </Text>
                 {quadra.coberta && (
                   <View style={styles.quadraBadge}>
-                    <Ionicons name="umbrella" size={12} color="#6D4AFF" />
+                    <Ionicons name="umbrella" size={14} color="#6D4AFF" />
                     <Text style={styles.quadraBadgeText}>Coberta</Text>
                   </View>
                 )}
@@ -336,115 +568,106 @@ export default function ReservarQuadraScreen() {
           </ScrollView>
         </View>
 
-        {/* Seleção de Data */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Escolha a Data</Text>
-          <View style={styles.dateSelector}>
-            <TouchableOpacity
-              style={styles.dateButton}
-              onPress={diaAnterior}
-            >
-              <Ionicons name="chevron-back" size={24} color="#6D4AFF" />
-            </TouchableOpacity>
+        {quadraSelecionada && (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Escolha a Data</Text>
+            <View style={styles.dateSelector}>
+              <TouchableOpacity style={styles.dateButton} onPress={diaAnterior}>
+                <Ionicons name="chevron-back" size={24} color="#6D4AFF" />
+              </TouchableOpacity>
+              <View style={styles.dateDisplay}>
+                <Text style={styles.dateText}>{formatarData(dataSelecionada)}</Text>
+              </View>
+              <TouchableOpacity style={styles.dateButton} onPress={proximoDia}>
+                <Ionicons name="chevron-forward" size={24} color="#6D4AFF" />
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+
+        {quadraSelecionada && (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Escolha o Horário</Text>
             
-            <View style={styles.dateDisplay}>
-              <Text style={styles.dateText}>
-                {formatarData(dataSelecionada)}
-              </Text>
+            <View style={styles.legenda}>
+              <View style={styles.legendaItem}>
+                <View style={[styles.legendaBox, { backgroundColor: "#10B981" }]} />
+                <Text style={styles.legendaText}>Disponível</Text>
+              </View>
+              <View style={styles.legendaItem}>
+                <View style={[styles.legendaBox, { backgroundColor: "#6D4AFF" }]} />
+                <Text style={styles.legendaText}>Selecionado</Text>
+              </View>
+              <View style={styles.legendaItem}>
+                <View style={[styles.legendaBox, { backgroundColor: "#F59E0B" }]} />
+                <Text style={styles.legendaText}>Reservado</Text>
+              </View>
+              <View style={styles.legendaItem}>
+                <View style={[styles.legendaBox, { backgroundColor: "#9CA3AF" }]} />
+                <Text style={styles.legendaText}>Indisponível</Text>
+              </View>
             </View>
-            
-            <TouchableOpacity
-              style={styles.dateButton}
-              onPress={proximoDia}
-            >
-              <Ionicons name="chevron-forward" size={24} color="#6D4AFF" />
-            </TouchableOpacity>
+
+            <View style={styles.horariosGrid}>
+              {horariosDisponiveis.map((horario) => {
+                let backgroundColor = "#9CA3AF";
+                
+                if (horario.disponivel) {
+                  backgroundColor = horariosSelecionados.includes(horario.hora) ? "#6D4AFF" : "#10B981";
+                } else if (horario.motivo === "reservado") {
+                  backgroundColor = "#F59E0B";
+                }
+                
+                return (
+                  <TouchableOpacity
+                    key={horario.hora}
+                    style={[
+                      styles.horarioCard,
+                      { backgroundColor },
+                    ]}
+                    onPress={() => {
+                      if (horario.disponivel) {
+                        selecionarHorario(horario.hora);
+                      } else {
+                        Alert.alert(
+                          "Horário Indisponível",
+                          getMotivoIndisponibilidade(horario)
+                        );
+                      }
+                    }}
+                    disabled={!horario.disponivel}
+                  >
+                    <Text style={styles.horarioText}>{horario.hora}</Text>
+                    {horariosSelecionados.includes(horario.hora) && (
+                      <Ionicons
+                        name="checkmark-circle"
+                        size={20}
+                        color="#FFF"
+                        style={styles.checkIcon}
+                      />
+                    )}
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
           </View>
-        </View>
-
-        {/* Seleção de Horário */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Escolha o Horário</Text>
-          
-          {/* Legenda */}
-          <View style={styles.legenda}>
-            <View style={styles.legendaItem}>
-              <View style={[styles.legendaBox, { backgroundColor: "#10B981" }]} />
-              <Text style={styles.legendaText}>Disponível</Text>
-            </View>
-            <View style={styles.legendaItem}>
-              <View style={[styles.legendaBox, { backgroundColor: "#EF4444" }]} />
-              <Text style={styles.legendaText}>Reservado</Text>
-            </View>
-            <View style={styles.legendaItem}>
-              <View style={[styles.legendaBox, { backgroundColor: "#F59E0B" }]} />
-              <Text style={styles.legendaText}>Bloqueado</Text>
-            </View>
-            <View style={styles.legendaItem}>
-              <View style={[styles.legendaBox, { backgroundColor: "#9CA3AF" }]} />
-              <Text style={styles.legendaText}>Fechado</Text>
-            </View>
-          </View>
-
-          {/* Grid de Horários */}
-          <View style={styles.horariosGrid}>
-            {horariosDisponiveis.map((horario) => {
-              const isSelected = horarioSelecionado === horario.hora;
-              const corFundo = horario.disponivel
-                ? (isSelected ? "#6D4AFF" : "#10B981")
-                : (horario.motivo === "reservado" ? "#EF4444" : 
-                   horario.motivo === "bloqueado" ? "#F59E0B" : "#9CA3AF");
-
-              return (
-                <TouchableOpacity
-                  key={horario.hora}
-                  style={[
-                    styles.horarioCard,
-                    { 
-                      backgroundColor: corFundo,
-                      opacity: horario.disponivel ? 1 : 0.6,
-                    },
-                  ]}
-                  onPress={() => {
-                    if (horario.disponivel) {
-                      setHorarioSelecionado(horario.hora);
-                    } else {
-                      Alert.alert(
-                        "Horário Indisponível",
-                        getMotivoIndisponibilidade(horario)
-                      );
-                    }
-                  }}
-                  disabled={!horario.disponivel}
-                >
-                  <Text style={styles.horarioText}>{horario.hora}</Text>
-                  {isSelected && (
-                    <Ionicons name="checkmark-circle" size={20} color="#FFF" style={styles.checkIcon} />
-                  )}
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </View>
-
-        {/* Espaço para o botão fixo */}
-        <View style={{ height: 120 }} />
+        )}
       </ScrollView>
 
-      {/* Botão Fixo Flutuante */}
       {mostrarBotaoFixo && (
         <View style={styles.botaoFixoContainer}>
           <TouchableOpacity
             style={styles.botaoFixo}
             onPress={() => setModalVisible(true)}
           >
-            <Ionicons name="checkmark-circle" size={24} color="#FFF" />
-            <Text style={styles.botaoFixoText}>Confirmar Reserva</Text>
+            <Text style={styles.botaoFixoText}>
+              Confirmar ({horariosSelecionados.length}h - R$ {valorTotal.toFixed(2)})
+            </Text>
+            <Ionicons name="arrow-forward" size={24} color="#FFF" />
           </TouchableOpacity>
         </View>
       )}
 
-      {/* Modal de Confirmação */}
       <Modal
         visible={modalVisible}
         transparent
@@ -454,74 +677,84 @@ export default function ReservarQuadraScreen() {
         <View style={styles.modalOverlay}>
           <View style={styles.modalContainer}>
             <View style={styles.modalHeader}>
-              <Ionicons name="calendar" size={32} color="#6D4AFF" />
+              <Ionicons name="checkmark-circle" size={64} color="#10B981" />
               <Text style={styles.modalTitle}>Confirmar Reserva</Text>
             </View>
 
             <View style={styles.modalContent}>
               <View style={styles.modalRow}>
-                <Ionicons name="tennisball" size={20} color="#6D4AFF" />
+                <Ionicons name="tennisball" size={24} color="#6D4AFF" />
                 <View style={styles.modalRowContent}>
                   <Text style={styles.modalLabel}>Quadra</Text>
-                  <Text style={styles.modalValue}>{quadraAtual?.nome}</Text>
-                </View>
-              </View>
-
-              <View style={styles.modalRow}>
-                <Ionicons name="calendar-outline" size={20} color="#6D4AFF" />
-                <View style={styles.modalRowContent}>
-                  <Text style={styles.modalLabel}>Data</Text>
                   <Text style={styles.modalValue}>
-                    {dataSelecionada.toLocaleDateString("pt-BR", {
-                      weekday: "long",
-                      day: "2-digit",
-                      month: "long",
-                      year: "numeric",
-                    })}
+                    {quadraAtual?.nome} - {quadraAtual?.tipo}
                   </Text>
                 </View>
               </View>
 
               <View style={styles.modalRow}>
-                <Ionicons name="time-outline" size={20} color="#6D4AFF" />
+                <Ionicons name="calendar" size={24} color="#6D4AFF" />
                 <View style={styles.modalRowContent}>
-                  <Text style={styles.modalLabel}>Horário</Text>
-                  <Text style={styles.modalValue}>{horarioSelecionado}</Text>
+                  <Text style={styles.modalLabel}>Data</Text>
+                  <Text style={styles.modalValue}>
+                    {formatarData(dataSelecionada)}
+                  </Text>
                 </View>
               </View>
 
-              <View style={styles.modalDivider} />
+              <View style={styles.modalRow}>
+                <Ionicons name="time" size={24} color="#6D4AFF" />
+                <View style={styles.modalRowContent}>
+                  <Text style={styles.modalLabel}>Horários</Text>
+                  <Text style={styles.modalValue}>
+                    {horariosSelecionados.length > 0 ? (() => {
+                      let saoConsecutivos = true;
+                      if (horariosSelecionados.length > 1) {
+                        for (let i = 1; i < horariosSelecionados.length; i++) {
+                          const horaAtual = parseInt(horariosSelecionados[i].split(":")[0]);
+                          const horaAnterior = parseInt(horariosSelecionados[i - 1].split(":")[0]);
+                          if (horaAtual - horaAnterior !== 1) {
+                            saoConsecutivos = false;
+                            break;
+                          }
+                        }
+                      }
+                      
+                      if (saoConsecutivos) {
+                        const ultimaHora = parseInt(horariosSelecionados[horariosSelecionados.length - 1].split(":")[0]) + 1;
+                        const horaFim = `${String(ultimaHora).padStart(2, "0")}:00`;
+                        return `${horariosSelecionados[0]} até ${horaFim}`;
+                      } else {
+                        return horariosSelecionados.join(", ");
+                      }
+                    })() : "Nenhum horário selecionado"}
+                  </Text>
+                </View>
+              </View>
 
               <View style={styles.modalRow}>
-                <Ionicons name="cash" size={24} color="#10B981" />
+                <Ionicons name="cash" size={24} color="#6D4AFF" />
                 <View style={styles.modalRowContent}>
                   <Text style={styles.modalLabel}>Valor Total</Text>
-                  <Text style={styles.modalPreco}>
-                    R$ {quadraAtual ? (
-                      quadraAtual.preco_hora +
-                      (horarioSelecionado && parseInt(horarioSelecionado.split(":")[0]) >= 18
-                        ? quadraAtual.adicional_noturno
-                        : 0)
-                    ).toFixed(2) : "0.00"}
+                  <Text style={styles.modalValue}>
+                    R$ {valorTotal.toFixed(2)}
                   </Text>
                 </View>
               </View>
             </View>
 
-            <View style={styles.modalButtons}>
+            <View style={styles.modalFooter}>
               <TouchableOpacity
-                style={styles.modalButtonCancel}
+                style={styles.modalCancelButton}
                 onPress={() => setModalVisible(false)}
               >
-                <Text style={styles.modalButtonCancelText}>Cancelar</Text>
+                <Text style={styles.modalCancelButtonText}>Cancelar</Text>
               </TouchableOpacity>
-
               <TouchableOpacity
-                style={styles.modalButtonConfirm}
+                style={styles.modalConfirmButton}
                 onPress={confirmarReserva}
               >
-                <Text style={styles.modalButtonConfirmText}>Confirmar</Text>
-                <Ionicons name="checkmark" size={20} color="#FFF" />
+                <Text style={styles.modalConfirmButtonText}>Confirmar</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -536,7 +769,10 @@ export default function ReservarQuadraScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#F9FAFB",
+    backgroundColor: "#F3F4F6",
+  },
+  scrollView: {
+    flex: 1,
   },
   loadingContainer: {
     flex: 1,
@@ -547,105 +783,98 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
-    gap: 16,
   },
   emptyText: {
     fontSize: 16,
-    color: "#6B7280",
-  },
-  scrollView: {
-    flex: 1,
+    color: "#9CA3AF",
+    marginTop: 16,
   },
   section: {
-    padding: 20,
+    paddingHorizontal: 16,
+    paddingVertical: 20,
+    borderBottomWidth: 1,
+    borderBottomColor: "#E5E7EB",
   },
   sectionTitle: {
-    fontSize: 18,
+    fontSize: 16,
     fontWeight: "700",
-    color: "#1F2937",
-    marginBottom: 16,
+    color: "#111827",
+    marginBottom: 12,
   },
   quadraCard: {
     backgroundColor: "#FFF",
-    borderRadius: 16,
+    borderRadius: 12,
     padding: 16,
     marginRight: 12,
-    minWidth: 160,
+    width: 160,
     borderWidth: 2,
-    borderColor: "transparent",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 3,
+    borderColor: "#E5E7EB",
   },
   quadraCardSelected: {
     borderColor: "#6D4AFF",
-    backgroundColor: "#F5F3FF",
+    backgroundColor: "#F3F0FF",
   },
   quadraNome: {
-    fontSize: 16,
+    fontSize: 14,
     fontWeight: "700",
-    color: "#1F2937",
-    marginBottom: 4,
+    color: "#111827",
   },
   quadraTipo: {
-    fontSize: 14,
+    fontSize: 12,
     color: "#6B7280",
-    marginBottom: 8,
+    marginTop: 4,
   },
   quadraPreco: {
-    fontSize: 18,
-    fontWeight: "700",
+    fontSize: 13,
+    fontWeight: "600",
     color: "#6D4AFF",
-    marginBottom: 8,
+    marginTop: 8,
   },
   quadraBadge: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
-    backgroundColor: "#EEF2FF",
+    marginTop: 8,
     paddingHorizontal: 8,
     paddingVertical: 4,
-    borderRadius: 8,
+    backgroundColor: "#F3F0FF",
+    borderRadius: 6,
     alignSelf: "flex-start",
   },
   quadraBadgeText: {
-    fontSize: 12,
+    fontSize: 11,
     color: "#6D4AFF",
+    marginLeft: 4,
     fontWeight: "600",
   },
   dateSelector: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    backgroundColor: "#FFF",
-    borderRadius: 16,
-    padding: 16,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 3,
+    justifyContent: "center",
+    gap: 16,
   },
   dateButton: {
     padding: 8,
   },
   dateDisplay: {
     flex: 1,
-    alignItems: "center",
+    backgroundColor: "#FFF",
+    borderRadius: 8,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
   },
   dateText: {
-    fontSize: 16,
+    fontSize: 14,
     fontWeight: "600",
-    color: "#1F2937",
-    textTransform: "capitalize",
+    color: "#111827",
+    textAlign: "center",
   },
   legenda: {
     flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 12,
+    justifyContent: "space-between",
     marginBottom: 16,
+    paddingHorizontal: 8,
   },
   legendaItem: {
     flexDirection: "row",
@@ -653,164 +882,141 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   legendaBox: {
-    width: 16,
-    height: 16,
-    borderRadius: 4,
+    width: 12,
+    height: 12,
+    borderRadius: 3,
   },
   legendaText: {
-    fontSize: 12,
+    fontSize: 11,
     color: "#6B7280",
   },
   horariosGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 10,
+    gap: 8,
+    paddingHorizontal: 8,
+    justifyContent: "flex-start",
   },
   horarioCard: {
     width: "22%",
     aspectRatio: 1,
-    borderRadius: 12,
+    borderRadius: 8,
     justifyContent: "center",
     alignItems: "center",
     position: "relative",
+    marginHorizontal: 2,
   },
   horarioText: {
-    fontSize: 16,
-    fontWeight: "700",
+    fontSize: 14,
+    fontWeight: "600",
     color: "#FFF",
-    textAlign: "center",
-    position: "absolute",
-    width: "100%",
   },
   checkIcon: {
     position: "absolute",
     top: 4,
     right: 4,
   },
-  // Botão Fixo Flutuante
   botaoFixoContainer: {
-    position: "absolute",
-    bottom: 80, // Acima do menu inferior
-    left: 20,
-    right: 20,
-    zIndex: 1000,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: "#FFF",
+    borderTopWidth: 1,
+    borderTopColor: "#E5E7EB",
   },
   botaoFixo: {
     backgroundColor: "#6D4AFF",
-    borderRadius: 16,
-    padding: 18,
+    borderRadius: 12,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
     flexDirection: "row",
+    justifyContent: "space-between",
     alignItems: "center",
-    justifyContent: "center",
-    gap: 12,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 12,
-    elevation: 8,
   },
   botaoFixoText: {
-    fontSize: 18,
-    fontWeight: "700",
     color: "#FFF",
+    fontSize: 14,
+    fontWeight: "700",
   },
-  // Modal
   modalOverlay: {
     flex: 1,
     backgroundColor: "rgba(0, 0, 0, 0.5)",
     justifyContent: "center",
     alignItems: "center",
-    padding: 20,
   },
   modalContainer: {
     backgroundColor: "#FFF",
-    borderRadius: 24,
-    width: "100%",
-    maxWidth: 400,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.3,
-    shadowRadius: 16,
-    elevation: 10,
+    borderRadius: 16,
+    width: "85%",
+    maxHeight: "80%",
+    overflow: "hidden",
   },
   modalHeader: {
     alignItems: "center",
-    paddingTop: 32,
-    paddingBottom: 24,
+    paddingVertical: 20,
+    backgroundColor: "#F9FAFB",
     borderBottomWidth: 1,
     borderBottomColor: "#E5E7EB",
   },
   modalTitle: {
-    fontSize: 22,
+    fontSize: 18,
     fontWeight: "700",
-    color: "#1F2937",
+    color: "#111827",
     marginTop: 12,
   },
   modalContent: {
-    padding: 24,
+    paddingVertical: 16,
+    paddingHorizontal: 16,
   },
   modalRow: {
     flexDirection: "row",
     alignItems: "flex-start",
+    marginBottom: 16,
     gap: 12,
-    marginBottom: 20,
   },
   modalRowContent: {
     flex: 1,
   },
   modalLabel: {
-    fontSize: 13,
+    fontSize: 12,
     color: "#6B7280",
-    fontWeight: "600",
     marginBottom: 4,
   },
   modalValue: {
-    fontSize: 16,
-    color: "#1F2937",
+    fontSize: 14,
     fontWeight: "600",
-    textTransform: "capitalize",
+    color: "#111827",
   },
-  modalDivider: {
-    height: 1,
-    backgroundColor: "#E5E7EB",
-    marginVertical: 8,
-  },
-  modalPreco: {
-    fontSize: 24,
-    color: "#10B981",
-    fontWeight: "700",
-  },
-  modalButtons: {
+  modalFooter: {
     flexDirection: "row",
     gap: 12,
-    padding: 24,
-    paddingTop: 0,
+    paddingVertical: 16,
+    paddingHorizontal: 16,
+    borderTopWidth: 1,
+    borderTopColor: "#E5E7EB",
   },
-  modalButtonCancel: {
+  modalCancelButton: {
     flex: 1,
-    backgroundColor: "#F3F4F6",
-    borderRadius: 12,
-    padding: 16,
+    paddingVertical: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
     alignItems: "center",
   },
-  modalButtonCancelText: {
-    fontSize: 16,
-    fontWeight: "700",
+  modalCancelButtonText: {
+    fontSize: 14,
+    fontWeight: "600",
     color: "#6B7280",
   },
-  modalButtonConfirm: {
+  modalConfirmButton: {
     flex: 1,
+    paddingVertical: 12,
+    borderRadius: 8,
     backgroundColor: "#6D4AFF",
-    borderRadius: 12,
-    padding: 16,
-    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
   },
-  modalButtonConfirmText: {
-    fontSize: 16,
-    fontWeight: "700",
+  modalConfirmButtonText: {
+    fontSize: 14,
+    fontWeight: "600",
     color: "#FFF",
   },
 });

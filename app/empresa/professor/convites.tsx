@@ -2,7 +2,6 @@
 // Página unificada: Lista convites + Modal para criar novo convite
 
 import { Ionicons } from "@expo/vector-icons";
-import DateTimePicker from "@react-native-community/datetimepicker";
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import {
@@ -18,6 +17,7 @@ import {
   View,
 } from "react-native";
 import AppHeader from "../../../components/AppHeader";
+import DatePickerModal from "../../../components/DatePickerModal";
 import { supabase } from "../../../lib/supabase";
 
 const CATEGORIAS = ["Avançado", "Intermediário A", "Intermediário B", "Intermediário C", "Básico", "Iniciante"];
@@ -55,7 +55,7 @@ export default function ConvitesProfessorScreen() {
   // Dados do formulário
   const [data, setData] = useState(new Date());
   const [showDatePicker, setShowDatePicker] = useState(false);
-  const [showTimePicker, setShowTimePicker] = useState(false);
+
   const [local, setLocal] = useState("");
   const [categoriasSelecionadas, setCategoriasSelecionadas] = useState<string[]>([]);
   const [tipoAula, setTipoAula] = useState<string>("Individual");
@@ -153,22 +153,7 @@ export default function ConvitesProfessorScreen() {
     }
   }
 
-  function onDateChange(event: any, selectedDate?: Date) {
-    setShowDatePicker(false);
-    if (selectedDate) {
-      setData(selectedDate);
-    }
-  }
-
-  function onTimeChange(event: any, selectedTime?: Date) {
-    setShowTimePicker(false);
-    if (selectedTime) {
-      const newDate = new Date(data);
-      newDate.setHours(selectedTime.getHours());
-      newDate.setMinutes(selectedTime.getMinutes());
-      setData(newDate);
-    }
-  }
+  // DatePickerModal já gerencia data e hora, não precisa dessas funções
 
   async function handleCriarConvite() {
     // Validações
@@ -521,45 +506,29 @@ export default function ConvitesProfessorScreen() {
               </Text>
             </View>
 
-            {/* Data e Hora */}
+            {/* Data e Hora - Usando DatePickerModal */}
             <View style={styles.section}>
               <Text style={styles.label}>Data e Hora *</Text>
-              <View style={styles.dateTimeContainer}>
-                <TouchableOpacity
-                  style={styles.dateTimeButton}
-                  onPress={() => setShowDatePicker(true)}
-                >
-                  <Ionicons name="calendar-outline" size={20} color="#7D3CFF" />
-                  <Text style={styles.dateTimeText}>{formatDate(data)}</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.dateTimeButton}
-                  onPress={() => setShowTimePicker(true)}
-                >
-                  <Ionicons name="time-outline" size={20} color="#7D3CFF" />
-                  <Text style={styles.dateTimeText}>{formatTime(data)}</Text>
-                </TouchableOpacity>
-              </View>
-
-              {showDatePicker && (
-                <DateTimePicker
-                  value={data}
-                  mode="date"
-                  display={Platform.OS === "ios" ? "spinner" : "default"}
-                  onChange={onDateChange}
-                  minimumDate={new Date()}
-                />
-              )}
-
-              {showTimePicker && (
-                <DateTimePicker
-                  value={data}
-                  mode="time"
-                  display={Platform.OS === "ios" ? "spinner" : "default"}
-                  onChange={onTimeChange}
-                />
-              )}
+              <TouchableOpacity
+                style={styles.dateTimeButton}
+                onPress={() => setShowDatePicker(true)}
+              >
+                <Ionicons name="calendar-outline" size={20} color="#7D3CFF" />
+                <Text style={styles.dateTimeText}>
+                  {formatDate(data)} {formatTime(data)}
+                </Text>
+              </TouchableOpacity>
+              <DatePickerModal
+                visible={showDatePicker}
+                onClose={() => setShowDatePicker(false)}
+                onConfirm={(selectedDate) => {
+                  setData(selectedDate);
+                  setShowDatePicker(false);
+                }}
+                initialDate={data}
+                minimumDate={new Date()}
+                showTime={true}
+              />
             </View>
 
             {/* Local */}
@@ -599,62 +568,47 @@ export default function ConvitesProfessorScreen() {
               </View>
             </View>
 
-            {/* Duração e Preço */}
-            <View style={styles.row}>
-              <View style={[styles.section, { flex: 1 }]}>
-                <Text style={styles.label}>Duração (min) *</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="60"
-                  value={duracao}
-                  onChangeText={setDuracao}
-                  keyboardType="number-pad"
-                />
-              </View>
-
-              <View style={[styles.section, { flex: 1 }]}>
-                <Text style={styles.label}>Preço (R$) *</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="100.00"
-                  value={preco}
-                  onChangeText={setPreco}
-                  keyboardType="decimal-pad"
-                />
-              </View>
-            </View>
-
-            {/* Vagas */}
+            {/* Duração */}
             <View style={styles.section}>
-              <Text style={styles.label}>Vagas Disponíveis *</Text>
+              <Text style={styles.label}>Duração (minutos) *</Text>
               <TextInput
                 style={styles.input}
-                placeholder="1"
-                value={vagasDisponiveis}
-                onChangeText={setVagasDisponiveis}
-                keyboardType="number-pad"
+                placeholder="Ex: 60"
+                keyboardType="numeric"
+                value={duracao}
+                onChangeText={setDuracao}
+              />
+            </View>
+
+            {/* Preço */}
+            <View style={styles.section}>
+              <Text style={styles.label}>Preço (R$) *</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Ex: 100.00"
+                keyboardType="decimal-pad"
+                value={preco}
+                onChangeText={setPreco}
               />
             </View>
 
             {/* Categorias */}
             <View style={styles.section}>
-              <Text style={styles.label}>Categorias Aceitas *</Text>
+              <Text style={styles.label}>Categorias *</Text>
               <View style={styles.categoriasContainer}>
                 {CATEGORIAS.map((cat) => (
                   <TouchableOpacity
                     key={cat}
                     style={[
                       styles.categoriaChip,
-                      categoriasSelecionadas.includes(cat) &&
-                        styles.categoriaChipActive,
+                      categoriasSelecionadas.includes(cat) && styles.categoriaChipActive,
                     ]}
                     onPress={() => toggleCategoria(cat)}
                   >
                     <Text
                       style={[
-                        styles.categoriaText,
-                        categoriasSelecionadas.includes(cat) &&
-                          styles.categoriaTextActive,
+                        styles.categoriaChipText,
+                        categoriasSelecionadas.includes(cat) && styles.categoriaChipTextActive,
                       ]}
                     >
                       {cat}
@@ -664,23 +618,34 @@ export default function ConvitesProfessorScreen() {
               </View>
             </View>
 
+            {/* Vagas */}
+            <View style={styles.section}>
+              <Text style={styles.label}>Vagas Disponíveis *</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Ex: 4"
+                keyboardType="numeric"
+                value={vagasDisponiveis}
+                onChangeText={setVagasDisponiveis}
+              />
+            </View>
+
             {/* Descrição */}
             <View style={styles.section}>
               <Text style={styles.label}>Descrição (opcional)</Text>
               <TextInput
-                style={[styles.input, styles.textArea]}
-                placeholder="Detalhes sobre a aula..."
-                value={descricao}
-                onChangeText={setDescricao}
+                style={[styles.input, styles.inputMultiline]}
+                placeholder="Adicione detalhes sobre a aula..."
                 multiline
                 numberOfLines={4}
-                textAlignVertical="top"
+                value={descricao}
+                onChangeText={setDescricao}
               />
             </View>
 
             {/* Botão Criar */}
             <TouchableOpacity
-              style={[styles.button, criando && styles.buttonDisabled]}
+              style={[styles.btnCriar, criando && styles.btnCriarDisabled]}
               onPress={handleCriarConvite}
               disabled={criando}
             >
@@ -688,8 +653,8 @@ export default function ConvitesProfessorScreen() {
                 <ActivityIndicator color="#FFF" />
               ) : (
                 <>
-                  <Ionicons name="checkmark-circle" size={24} color="#FFF" />
-                  <Text style={styles.buttonText}>Criar Convite</Text>
+                  <Ionicons name="add-circle" size={20} color="#FFF" />
+                  <Text style={styles.btnCriarText}>Criar Convite</Text>
                 </>
               )}
             </TouchableOpacity>
@@ -712,19 +677,21 @@ const styles = StyleSheet.create({
   },
   filtrosContainer: {
     flexDirection: "row",
-    paddingHorizontal: 20,
-    paddingVertical: 16,
-    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    gap: 8,
+    backgroundColor: "#FFF",
+    borderBottomWidth: 1,
+    borderBottomColor: "#E5E7EB",
   },
   filtroBtn: {
     flex: 1,
-    paddingVertical: 10,
-    paddingHorizontal: 16,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
     borderRadius: 8,
+    backgroundColor: "#F3F4F6",
     borderWidth: 1,
     borderColor: "#E5E7EB",
-    backgroundColor: "#FFF",
-    alignItems: "center",
   },
   filtroBtnActive: {
     backgroundColor: "#6D4AFF",
@@ -734,13 +701,14 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "600",
     color: "#6B7280",
+    textAlign: "center",
   },
   filtroBtnTextActive: {
     color: "#FFF",
   },
   scrollContent: {
-    padding: 20,
-    paddingBottom: 100,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
   },
   emptyContainer: {
     alignItems: "center",
@@ -749,27 +717,23 @@ const styles = StyleSheet.create({
   },
   emptyTitle: {
     fontSize: 18,
-    fontWeight: "700",
+    fontWeight: "600",
     color: "#1F2937",
     marginTop: 16,
-    marginBottom: 8,
   },
   emptyText: {
     fontSize: 14,
-    color: "#9CA3AF",
+    color: "#6B7280",
+    marginTop: 8,
     textAlign: "center",
-    paddingHorizontal: 40,
   },
   conviteCard: {
     backgroundColor: "#FFF",
     borderRadius: 12,
     padding: 16,
     marginBottom: 12,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-    elevation: 2,
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
   },
   conviteHeader: {
     flexDirection: "row",
@@ -780,10 +744,10 @@ const styles = StyleSheet.create({
   conviteHeaderLeft: {
     flexDirection: "row",
     alignItems: "center",
+    gap: 12,
     flex: 1,
   },
   conviteHeaderInfo: {
-    marginLeft: 12,
     flex: 1,
   },
   conviteTipo: {
@@ -792,18 +756,18 @@ const styles = StyleSheet.create({
     color: "#1F2937",
   },
   conviteDuracao: {
-    fontSize: 12,
-    color: "#9CA3AF",
+    fontSize: 13,
+    color: "#6B7280",
     marginTop: 2,
   },
   statusBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 20,
   },
   statusText: {
-    fontSize: 11,
-    fontWeight: "700",
+    fontSize: 12,
+    fontWeight: "600",
     color: "#FFF",
   },
   conviteInfo: {
@@ -816,121 +780,114 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   conviteInfoText: {
-    fontSize: 14,
+    fontSize: 13,
     color: "#6B7280",
-    flex: 1,
   },
   conviteCategorias: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 6,
+    gap: 8,
     marginBottom: 12,
   },
   categoriaTag: {
-    backgroundColor: "#EEF2FF",
+    backgroundColor: "#F3E8FF",
     paddingHorizontal: 10,
     paddingVertical: 4,
-    borderRadius: 12,
+    borderRadius: 6,
   },
   categoriaTagText: {
-    fontSize: 11,
-    fontWeight: "600",
+    fontSize: 12,
     color: "#6D4AFF",
+    fontWeight: "500",
   },
   conviteActions: {
     flexDirection: "row",
-    justifyContent: "flex-end",
-    gap: 12,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: "#F3F4F6",
+    gap: 8,
   },
   btnVerInscritos: {
+    flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
+    justifyContent: "center",
+    paddingVertical: 10,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: "#E0D7FF",
-    backgroundColor: "#F5F3FF",
+    borderColor: "#6D4AFF",
+    gap: 6,
   },
   btnVerInscritosText: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: "600",
     color: "#6D4AFF",
   },
   btnCancelar: {
+    flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
+    justifyContent: "center",
+    paddingVertical: 10,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: "#FEE2E2",
-    backgroundColor: "#FEF2F2",
+    borderColor: "#EF4444",
+    gap: 6,
   },
   btnCancelarText: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: "600",
     color: "#EF4444",
   },
   floatingButton: {
     position: "absolute",
-    bottom: 30,
-    right: 20,
-    width: 60,
-    height: 60,
-    borderRadius: 30,
+    bottom: 24,
+    right: 24,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
     backgroundColor: "#6D4AFF",
     justifyContent: "center",
     alignItems: "center",
-    shadowColor: "#6D4AFF",
+    shadowColor: "#000",
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
     shadowRadius: 8,
     elevation: 8,
   },
-  // Modal styles
   modalContainer: {
     flex: 1,
-    backgroundColor: "#FFF",
+    backgroundColor: "#F9FAFB",
   },
   modalHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    paddingHorizontal: 20,
-    paddingTop: 60,
-    paddingBottom: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 16,
+    backgroundColor: "#FFF",
     borderBottomWidth: 1,
     borderBottomColor: "#E5E7EB",
   },
   modalTitle: {
-    fontSize: 20,
+    fontSize: 18,
     fontWeight: "700",
     color: "#1F2937",
   },
   modalContent: {
-    padding: 20,
-    paddingBottom: 40,
+    paddingHorizontal: 16,
+    paddingVertical: 16,
   },
   infoCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#F3F4F6",
-    padding: 16,
+    backgroundColor: "#F3E8FF",
     borderRadius: 12,
+    padding: 16,
     marginBottom: 24,
+    alignItems: "center",
     gap: 12,
   },
   infoText: {
-    flex: 1,
     fontSize: 14,
-    color: "#6B7280",
-    lineHeight: 20,
+    color: "#6D4AFF",
+    fontWeight: "500",
+    textAlign: "center",
   },
   section: {
     marginBottom: 20,
@@ -938,21 +895,21 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 14,
     fontWeight: "600",
-    color: "#374151",
+    color: "#1F2937",
     marginBottom: 8,
   },
   input: {
-    backgroundColor: "#F9FAFB",
     borderWidth: 1,
     borderColor: "#E5E7EB",
     borderRadius: 8,
-    padding: 12,
-    fontSize: 16,
-    color: "#111827",
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    backgroundColor: "#FFF",
   },
-  textArea: {
-    minHeight: 100,
-    paddingTop: 12,
+  inputMultiline: {
+    paddingVertical: 12,
+    textAlignVertical: "top",
   },
   dateTimeContainer: {
     flexDirection: "row",
@@ -963,15 +920,17 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    backgroundColor: "#F9FAFB",
     borderWidth: 1,
     borderColor: "#E5E7EB",
     borderRadius: 8,
-    padding: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: "#FFF",
   },
   dateTimeText: {
-    fontSize: 16,
-    color: "#111827",
+    fontSize: 14,
+    color: "#1F2937",
+    fontWeight: "500",
   },
   tiposContainer: {
     flexDirection: "row",
@@ -979,9 +938,9 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   tipoChip: {
+    paddingHorizontal: 12,
     paddingVertical: 8,
-    paddingHorizontal: 16,
-    borderRadius: 20,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: "#E5E7EB",
     backgroundColor: "#FFF",
@@ -991,16 +950,12 @@ const styles = StyleSheet.create({
     borderColor: "#6D4AFF",
   },
   tipoText: {
-    fontSize: 14,
+    fontSize: 13,
+    fontWeight: "500",
     color: "#6B7280",
   },
   tipoTextActive: {
     color: "#FFF",
-    fontWeight: "600",
-  },
-  row: {
-    flexDirection: "row",
-    gap: 12,
   },
   categoriasContainer: {
     flexDirection: "row",
@@ -1008,9 +963,9 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   categoriaChip: {
+    paddingHorizontal: 12,
     paddingVertical: 8,
-    paddingHorizontal: 16,
-    borderRadius: 20,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: "#E5E7EB",
     backgroundColor: "#FFF",
@@ -1019,30 +974,31 @@ const styles = StyleSheet.create({
     backgroundColor: "#6D4AFF",
     borderColor: "#6D4AFF",
   },
-  categoriaText: {
-    fontSize: 14,
+  categoriaChipText: {
+    fontSize: 13,
+    fontWeight: "500",
     color: "#6B7280",
   },
-  categoriaTextActive: {
+  categoriaChipTextActive: {
     color: "#FFF",
-    fontWeight: "600",
   },
-  button: {
-    backgroundColor: "#6D4AFF",
+  btnCriar: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 8,
-    paddingVertical: 14,
+    backgroundColor: "#1b0089",
     borderRadius: 8,
+    paddingVertical: 14,
     marginTop: 8,
+    marginBottom: 24,
+    gap: 8,
   },
-  buttonDisabled: {
+  btnCriarDisabled: {
     opacity: 0.6,
   },
-  buttonText: {
+  btnCriarText: {
     fontSize: 16,
-    fontWeight: "700",
+    fontWeight: "600",
     color: "#FFF",
   },
 });

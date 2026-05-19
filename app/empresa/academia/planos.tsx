@@ -447,7 +447,8 @@ export default function PlanosValoresScreen() {
             </TouchableOpacity>
           </View>
         </View>
-      </Modal>    </View>
+      </Modal>
+    </View>
   );
 }
 

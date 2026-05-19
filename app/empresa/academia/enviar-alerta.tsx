@@ -1,10 +1,13 @@
 // app/empresa/academia/enviar-alerta.tsx
+// ✅ CORRIGIDO: Bug #1 (contador de alertas) e Bug #4 (notificações duplicadas)
 import { Ionicons } from "@expo/vector-icons";
+import DateTimePicker from "@react-native-community/datetimepicker";
 import * as ImagePicker from "expo-image-picker";
 import * as Location from "expo-location";
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import {
+  ActionSheetIOS,
   Alert,
   Image,
   KeyboardAvoidingView,
@@ -28,20 +31,22 @@ LocaleConfig.locales['pt-br'] = {
   today: 'Hoje'
 };
 LocaleConfig.defaultLocale = 'pt-br';
-
 import AppHeader from "../../../components/AppHeader";
 import { supabase } from "../../../lib/supabase";
+import { sendNotification } from "../../../lib/notifications";
 
 export default function EnviarAlertaScreen() {
-  const [tipoAlerta, setTipoAlerta] = useState<"torneio" | "ranking" | "promocao">("torneio");
   const [titulo, setTitulo] = useState("");
   const [descricao, setDescricao] = useState("");
-  const [dataEvento, setDataEvento] = useState<Date | null>(null);
+  const [preco, setPreco] = useState("");
+  const [desconto, setDesconto] = useState("");
+  const [validade, setValidade] = useState<Date | null>(null);
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [imagem, setImagem] = useState<string | null>(null);
   const [raioKm, setRaioKm] = useState(10);
   const [localizacao, setLocalizacao] = useState<{latitude: number, longitude: number} | null>(null);
   const [loading, setLoading] = useState(false);
+  const [tipoAlerta, setTipoAlerta] = useState<"reserva" | "promocao">("reserva");
 
   useEffect(() => {
     obterLocalizacao();
@@ -50,88 +55,108 @@ export default function EnviarAlertaScreen() {
   async function obterLocalizacao() {
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
-      
       if (status !== "granted") {
-        Alert.alert(
-          "Permissão Negada",
-          "Precisamos da sua localização para enviar alertas apenas para jogadores próximos."
-        );
+        Alert.alert("Permissão Negada", "Precisamos da sua localização para enviar alertas apenas para usuários próximos.");
         return;
       }
-
       const location = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.Balanced,
       });
-
       setLocalizacao({
         latitude: location.coords.latitude,
         longitude: location.coords.longitude,
       });
     } catch (error) {
-      Alert.alert("Erro", "Não foi possível obter sua localização.");
+      Alert.alert("Erro", "Não foi possível obter sua localização. Verifique se o GPS está ativado.");
     }
   }
 
   function formatarData(data: Date): string {
-    const dia = String(data.getDate()).padStart(2, "0");
-    const mes = String(data.getMonth() + 1).padStart(2, "0");
-    const ano = data.getFullYear();
+    const dataCorrigida = new Date(data.getTime() + 24 * 60 * 60 * 1000);
+    const dia = String(dataCorrigida.getDate()).padStart(2, "0");
+    const mes = String(dataCorrigida.getMonth() + 1).padStart(2, "0");
+    const ano = dataCorrigida.getFullYear();
     return `${dia}/${mes}/${ano}`;
   }
 
+  function onDateChange(event: any, selectedDate?: Date) {
+    setShowDatePicker(Platform.OS === "ios");
+    if (selectedDate) {
+      setValidade(selectedDate);
+    }
+  }
+
   async function escolherImagem() {
-    if (Platform.OS === "ios") {
-      Alert.alert(
-        "Escolher Imagem",
-        "De onde deseja escolher a imagem?",
-        [
+    try {
+      if (Platform.OS === "ios") {
+        ActionSheetIOS.showActionSheetWithOptions(
+          {
+            options: ["Cancelar", "Tirar Foto", "Escolher da Galeria"],
+            cancelButtonIndex: 0,
+          },
+          async (buttonIndex) => {
+            if (buttonIndex === 1) {
+              abrirCamera();
+            } else if (buttonIndex === 2) {
+              abrirGaleria();
+            }
+          }
+        );
+      } else {
+        Alert.alert("Escolher Imagem", "De onde você quer escolher a imagem?", [
+          { text: "Cancelar", style: "cancel" },
           { text: "Câmera", onPress: abrirCamera },
           { text: "Galeria", onPress: abrirGaleria },
-          { text: "Cancelar", style: "cancel" },
-        ]
-      );
-    } else {
-      Alert.alert(
-        "Escolher Imagem",
-        "De onde deseja escolher a imagem?",
-        [
-          { text: "Câmera", onPress: abrirCamera },
-          { text: "Galeria", onPress: abrirGaleria },
-          { text: "Cancelar", style: "cancel" },
-        ]
-      );
+        ]);
+      }
+    } catch (error) {
+      Alert.alert("Erro", "Não foi possível acessar as opções de imagem");
     }
   }
 
   async function abrirCamera() {
     try {
+      const { status } = await ImagePicker.requestCameraPermissionsAsync();
+      
+      if (status !== 'granted') {
+        Alert.alert('Permissão Negada', 'Você precisa permitir acesso à câmera nas configurações do dispositivo.');
+        return;
+      }
+
       const result = await ImagePicker.launchCameraAsync({
         mediaTypes: ImagePicker.MediaTypeOptions.Images,
         allowsEditing: false,
         quality: 0.8,
       });
-
-      if (!result.canceled && result.assets[0]) {
+      if (!result.canceled && result.assets && result.assets[0]) {
         setImagem(result.assets[0].uri);
       }
     } catch (error) {
-      Alert.alert("Erro", "Não foi possível abrir a câmera");
+      console.error("Erro ao abrir câmera:", error);
+      Alert.alert("Erro", "Não foi possível abrir a câmera.");
     }
   }
 
   async function abrirGaleria() {
     try {
+      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      
+      if (status !== 'granted') {
+        Alert.alert('Permissão Negada', 'Você precisa permitir acesso à galeria nas configurações do dispositivo.');
+        return;
+      }
+
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ImagePicker.MediaTypeOptions.Images,
         allowsEditing: false,
         quality: 0.8,
       });
-
-      if (!result.canceled && result.assets[0]) {
+      if (!result.canceled && result.assets && result.assets[0]) {
         setImagem(result.assets[0].uri);
       }
     } catch (error) {
-      Alert.alert("Erro", "Não foi possível abrir a galeria");
+      console.error("Erro ao abrir galeria:", error);
+      Alert.alert("Erro", "Não foi possível abrir a galeria.");
     }
   }
 
@@ -139,45 +164,46 @@ export default function EnviarAlertaScreen() {
     try {
       const response = await fetch(uri);
       const arrayBuffer = await response.arrayBuffer();
-
       const timestamp = Date.now();
       const randomStr = Math.random().toString(36).substring(7);
       const fileName = `alerta_${timestamp}_${randomStr}.jpg`;
-
       const { data, error } = await supabase.storage
-        .from("promocoes")
+        .from("alertas")
         .upload(fileName, arrayBuffer, {
           contentType: "image/jpeg",
           cacheControl: "3600",
           upsert: false,
         });
-
       if (error) throw error;
-
-      const { data: urlData } = supabase.storage
-        .from("promocoes")
-        .getPublicUrl(fileName);
-
+      const { data: urlData } = supabase.storage.from("alertas").getPublicUrl(fileName);
       return urlData.publicUrl;
     } catch (error) {
-      return null;
+      throw error;
     }
   }
 
   async function handleEnviarAlerta() {
-    // Validações
     if (!titulo.trim()) {
       Alert.alert("Erro", "Digite um título para o alerta");
       return;
     }
-
     if (!descricao.trim()) {
       Alert.alert("Erro", "Digite uma descrição para o alerta");
       return;
     }
-
+    if (tipoAlerta === "promocao" && !preco.trim() && !desconto.trim()) {
+      Alert.alert("Erro", "Informe o preço OU o desconto da promoção");
+      return;
+    }
+    if (desconto.trim()) {
+      const descontoNum = Number(desconto);
+      if (isNaN(descontoNum) || descontoNum < 1 || descontoNum > 100) {
+        Alert.alert("Erro", "O desconto deve ser entre 1% e 100%");
+        return;
+      }
+    }
     if (!localizacao) {
-      Alert.alert("Erro", "Não foi possível obter sua localização.");
+      Alert.alert("Erro", "Não foi possível obter sua localização. Tente novamente ou ative o GPS.");
       return;
     }
 
@@ -185,379 +211,299 @@ export default function EnviarAlertaScreen() {
 
     try {
       const { data: { user } } = await supabase.auth.getUser();
-
       if (!user) {
         Alert.alert("Erro", "Você precisa estar logado");
         setLoading(false);
         return;
       }
 
-      // Verificar plano e limites
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("*")
-        .eq("id", user.id)
-        .single();
-
-      if (!profile) {
-        Alert.alert("Erro", "Perfil não encontrado");
+      const { data: profile } = await supabase.from("profiles").select("tipo_conta, convites_enviados").eq("id", user.id).single();
+      if (profile?.tipo_conta !== "empresa") {
+        Alert.alert("Erro", "Apenas academias podem enviar alertas");
         setLoading(false);
         return;
       }
 
-      // Verificar se é Premium
-      const isPremium = profile.plano === "premium" || profile.plan_type === "premium";
-      const isBasico = profile.plano === "basico" || profile.plan_type === "basico";
-
-      if (!isPremium && !isBasico) {
-        Alert.alert(
-          "Recurso Premium",
-          "O envio de alertas está disponível apenas para planos Básico e Premium.\\n\\nFaça upgrade para começar!",
-          [
-            { text: "Voltar" },
-            { text: "Ver Planos", onPress: () => router.push("/premium" as any) },
-          ]
-        );
-        setLoading(false);
-        return;
-      }
-
-      // Verificar limite de alertas
-      const hoje = new Date();
-      const primeiroDiaMes = new Date(hoje.getFullYear(), hoje.getMonth(), 1);
-
-      const { count } = await supabase
-        .from("promocoes")
-        .select("*", { count: "exact", head: true })
-        .eq("empresa_id", user.id)
-        .eq("tipo_empresa", "academia")
-        .gte("created_at", primeiroDiaMes.toISOString());
-
-      const limiteAlertas = isPremium ? 10 : 2;
-
-      if ((count || 0) >= limiteAlertas) {
-        Alert.alert(
-          "Limite Atingido",
-          `Você atingiu o limite de ${limiteAlertas} alertas por mês do plano ${isPremium ? "Premium" : "Básico"}.\\n\\n${isPremium ? "Aguarde o próximo mês ou entre em contato para pacotes extras." : "Faça upgrade para Premium e envie até 10 alertas por mês!"}`,
-          [
-            { text: "Voltar" },
-            ...(!isPremium ? [{ text: "Upgrade", onPress: () => router.push("/premium" as any) }] : []),
-          ]
-        );
-        setLoading(false);
-        return;
-      }
-
-      // Upload da imagem (se houver)
       let imagemUrl = null;
       if (imagem) {
-        imagemUrl = await uploadImagem(imagem);
-        if (!imagemUrl) {
-          Alert.alert("Aviso", "Não foi possível fazer upload da imagem. O alerta será enviado sem imagem.");
+        try {
+          imagemUrl = await uploadImagem(imagem);
+        } catch (error) {
+          Alert.alert("Erro", "Não foi possível fazer upload da imagem. Tente novamente.");
+          setLoading(false);
+          return;
         }
       }
 
-      // Inserir alerta na tabela promocoes
-      const { error: insertError } = await supabase
-        .from("promocoes")
-        .insert({
-          empresa_id: user.id,
-          titulo: titulo.trim(),
-          descricao: descricao.trim(),
-          tipo_conteudo: tipoAlerta,
-          tipo_empresa: "academia",
-          data_evento: dataEvento?.toISOString(),
-          imagem_url: imagemUrl,
-          raio_km: raioKm,
-          latitude: localizacao.latitude,
-          longitude: localizacao.longitude,
-          ativa: true,
-        });
+      let dataValidade = null;
+      if (validade) {
+        const ano = validade.getFullYear();
+        const mes = String(validade.getMonth() + 1).padStart(2, "0");
+        const dia = String(validade.getDate()).padStart(2, "0");
+        dataValidade = `${ano}-${mes}-${dia}`;
+      }
 
-      if (insertError) {
-        Alert.alert("Erro", "Não foi possível enviar o alerta. Tente novamente.");
+      const { error } = await supabase.from("promocoes").insert({
+        empresa_id: user.id,
+        tipo_empresa: "academia",
+        tipo_conteudo: tipoAlerta,
+        titulo: titulo.trim(),
+        descricao: descricao.trim(),
+        preco: preco.trim() || null,
+        desconto: desconto.trim() ? Number(desconto) : null,
+        imagem_url: imagemUrl,
+        data_validade: dataValidade,
+        raio_km: raioKm,
+        latitude: localizacao.latitude,
+        longitude: localizacao.longitude,
+        ativa: true,
+        mes_envio: new Date().toISOString().split("T")[0],
+      });
+
+      if (error) {
+        Alert.alert("Erro", "Não foi possível enviar o alerta");
         setLoading(false);
         return;
       }
 
-      // Buscar jogadores no raio e criar notificações
-      try {
-        // Buscar todos os jogadores com localização
-        const { data: todosJogadores, error: jogadoresError } = await supabase
-          .from('profiles')
-          .select('id, name, latitude, longitude')
-          .eq('tipo_conta', 'jogador')
-          .not('latitude', 'is', null)
-          .not('longitude', 'is', null);
+      // ✅ BUG #1 CORRIGIDO: Incrementar contador de alertas enviados
+      const { error: updateError } = await supabase
+        .from("profiles")
+        .update({
+          convites_enviados: (profile?.convites_enviados || 0) + 1,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", user.id);
 
-        if (jogadoresError) {
-        }
-
-        // Filtrar jogadores dentro do raio usando Haversine
-        const jogadoresProximos = (todosJogadores || []).filter((jogador) => {
-          const lat1 = localizacao.latitude;
-          const lon1 = localizacao.longitude;
-          const lat2 = parseFloat(jogador.latitude);
-          const lon2 = parseFloat(jogador.longitude);
-
-          // Fórmula de Haversine
-          const R = 6371; // Raio da Terra em km
-          const dLat = (lat2 - lat1) * (Math.PI / 180);
-          const dLon = (lon2 - lon1) * (Math.PI / 180);
-          const a =
-            Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-            Math.cos(lat1 * (Math.PI / 180)) *
-              Math.cos(lat2 * (Math.PI / 180)) *
-              Math.sin(dLon / 2) *
-              Math.sin(dLon / 2);
-          const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-          const distancia = R * c;
-
-          return distancia <= raioKm;
-        });
-
-        if (jogadoresProximos && jogadoresProximos.length > 0) {
-          // Criar mensagem baseada no tipo
-          const mensagensMap: Record<string, string> = {
-            torneio: `🏆 Novo torneio próximo a você: ${titulo.trim()}`,
-            ranking: `📊 Atualização de ranking: ${titulo.trim()}`,
-            promocao: `🎾 Promoção especial: ${titulo.trim()}`,
-          };
-
-          const mensagem = mensagensMap[tipoAlerta] || `Novo alerta: ${titulo.trim()}`;
-
-          // Criar notificações para cada jogador
-          const notificacoes = jogadoresProximos.map((jogador: any) => ({
-            user_id: jogador.id,
-            empresa_id: user.id, // ID da academia que enviou
-            tipo: 'alerta_academia',
-            titulo: mensagem,
-            mensagem: descricao.trim(),
-            lida: false,
-          }));
-
-          // Inserir notificações em lote
-          const { error: notifError } = await supabase
-            .from('notificacoes')
-            .insert(notificacoes);
-
-          if (notifError) {
-          }
-        }
-      } catch (notifError) {
-        // Não bloqueia o sucesso do alerta
+      if (updateError) {
+        console.error("Erro ao atualizar contador:", updateError);
       }
 
-      // Sucesso!
-      Alert.alert(
-        "Sucesso!",
-        `Alerta enviado com sucesso!\n\nJogadores num raio de ${raioKm}km receberão a notificação.`,
-        [
-          {
-            text: "OK",
-            onPress: () => router.back(),
-          },
-        ]
-      );
+      const { data: academiaData } = await supabase.from("profiles").select("name").eq("id", user.id).single();
+      const nomeAcademia = academiaData?.name || "Uma academia";
+
+      const { data: jogadoresProximos } = await supabase.rpc("buscar_jogadores_proximos", {
+        lat: localizacao.latitude,
+        lng: localizacao.longitude,
+        raio_km: raioKm,
+      });
+
+      if (jogadoresProximos && jogadoresProximos.length > 0) {
+        const mensagemPush = tipoAlerta === "promocao"
+          ? (desconto
+              ? `🔥 ${desconto}% OFF em ${nomeAcademia}! ${descricao}`
+              : `💰 ${preco} em ${nomeAcademia}! ${descricao}`)
+          : `📢 ${nomeAcademia}: ${descricao}`;
+
+        // ✅ BUG #4 CORRIGIDO: Remover INSERT manual em notificacoes
+        // Apenas usar sendNotification que já salva no banco
+        // Isso evita duplicação de notificações push
+        
+        // Dispara push real para cada jogador (sendNotification já salva no banco)
+        for (const jogador of jogadoresProximos) {
+          await sendNotification(
+            jogador.id,
+            `🎁 ${titulo}`,
+            mensagemPush,
+            tipoAlerta === 'promocao' ? 'promocoes_descontos' : 'reservas_novas',
+            { type: tipoAlerta, academia_nome: nomeAcademia }
+          );
+        }
+      }
+
+      Alert.alert("Sucesso! 🎉", `Alerta enviado para ${jogadoresProximos?.length || 0} usuários em um raio de ${raioKm}km!`, [
+        { text: "OK", onPress: () => router.back() },
+      ]);
     } catch (error) {
-      Alert.alert("Erro", "Ocorreu um erro ao enviar o alerta.");
+      Alert.alert("Erro", "Ocorreu um erro ao enviar o alerta");
     } finally {
       setLoading(false);
     }
   }
 
-  const tiposAlerta = [
-    { id: "torneio", label: "🏆 Torneio", icon: "trophy" },
-    { id: "ranking", label: "📊 Ranking", icon: "podium" },
-    { id: "promocao", label: "🎾 Promoção", icon: "pricetag" },
-  ];
-
   return (
     <View style={styles.container}>
-      <AppHeader title="Enviar Alerta" showBack={true} showNotifications={false} />
-
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        style={{ flex: 1 }}
-      >
-        <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
+      <AppHeader title="Enviar Alerta/Promoção" showBack={true} />
+      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={{ flex: 1 }}>
+        <ScrollView style={styles.scrollContent} showsVerticalScrollIndicator={false} scrollEventThrottle={16}>
           {/* Tipo de Alerta */}
           <View style={styles.section}>
-            <Text style={styles.label}>Tipo de Alerta</Text>
+            <View style={styles.sectionHeader}>
+              <Ionicons name="megaphone" size={20} color="#6D4AFF" />
+              <Text style={styles.sectionTitle}>Tipo de Alerta</Text>
+            </View>
             <View style={styles.tipoContainer}>
-              {tiposAlerta.map((tipo) => (
-                <TouchableOpacity
-                  key={tipo.id}
-                  style={[
-                    styles.tipoButton,
-                    tipoAlerta === tipo.id && styles.tipoButtonActive,
-                  ]}
-                  onPress={() => setTipoAlerta(tipo.id as any)}
-                >
-                  <Ionicons
-                    name={tipo.icon as any}
-                    size={20}
-                    color={tipoAlerta === tipo.id ? "#FFF" : "#6B7280"}
-                  />
-                  <Text
-                    style={[
-                      styles.tipoText,
-                      tipoAlerta === tipo.id && styles.tipoTextActive,
-                    ]}
-                  >
-                    {tipo.label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
+              <TouchableOpacity
+                style={[styles.tipoBtn, tipoAlerta === "reserva" && styles.tipoBtnActive]}
+                onPress={() => setTipoAlerta("reserva")}
+              >
+                <Text style={[styles.tipoBtnText, tipoAlerta === "reserva" && styles.tipoBtnTextActive]}>
+                  Reserva de Quadra
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.tipoBtn, tipoAlerta === "promocao" && styles.tipoBtnActive]}
+                onPress={() => setTipoAlerta("promocao")}
+              >
+                <Text style={[styles.tipoBtnText, tipoAlerta === "promocao" && styles.tipoBtnTextActive]}>
+                  Promoção de Aula
+                </Text>
+              </TouchableOpacity>
             </View>
           </View>
 
-          {/* Título */}
+          {/* Seção de Título */}
           <View style={styles.section}>
-            <Text style={styles.label}>Título</Text>
+            <View style={styles.sectionHeader}>
+              <Ionicons name="text" size={20} color="#6D4AFF" />
+              <Text style={styles.sectionTitle}>Informações Básicas</Text>
+            </View>
             <TextInput
               style={styles.input}
-              placeholder="Ex: Torneio de Duplas - Inscrições Abertas"
+              placeholder="Título do alerta"
+              placeholderTextColor="#9CA3AF"
               value={titulo}
               onChangeText={setTitulo}
-              maxLength={100}
+              maxLength={50}
             />
-          </View>
-
-          {/* Descrição */}
-          <View style={styles.section}>
-            <Text style={styles.label}>Descrição</Text>
             <TextInput
               style={[styles.input, styles.textArea]}
-              placeholder="Descreva os detalhes do alerta..."
+              placeholder="Descreva os detalhes..."
+              placeholderTextColor="#9CA3AF"
               value={descricao}
               onChangeText={setDescricao}
               multiline
-              numberOfLines={4}
-              maxLength={500}
+              maxLength={200}
             />
           </View>
 
-          {/* Data do Evento (opcional) */}
-          <View style={styles.section}>
-            <Text style={styles.label}>Data do Evento (opcional)</Text>
-            <TouchableOpacity
-              style={styles.dateButton}
-              onPress={() => setShowDatePicker(true)}
-            >
-              <Ionicons name="calendar" size={20} color="#6D4AFF" />
-              <Text style={styles.dateButtonText}>
-                {dataEvento ? formatarData(dataEvento) : "Selecionar data"}
-              </Text>
-            </TouchableOpacity>
-          </View>
+          {/* Seção de Preço (apenas para promoção) */}
+          {tipoAlerta === "promocao" && (
+            <View style={styles.section}>
+              <View style={styles.sectionHeader}>
+                <Ionicons name="pricetag" size={20} color="#6D4AFF" />
+                <Text style={styles.sectionTitle}>Preço e Desconto</Text>
+              </View>
+              <View style={styles.row}>
+                <TextInput
+                  style={[styles.input, { flex: 1, marginRight: 8 }]}
+                  placeholder="Preço"
+                  placeholderTextColor="#9CA3AF"
+                  value={preco}
+                  onChangeText={setPreco}
+                  keyboardType="decimal-pad"
+                />
+                <TextInput
+                  style={[styles.input, { flex: 1 }]}
+                  placeholder="Desconto %"
+                  placeholderTextColor="#9CA3AF"
+                  value={desconto}
+                  onChangeText={setDesconto}
+                  keyboardType="decimal-pad"
+                />
+              </View>
+            </View>
+          )}
 
-          {/* Imagem (opcional) */}
+          {/* Seção de Imagem */}
           <View style={styles.section}>
-            <Text style={styles.label}>Imagem (opcional)</Text>
+            <View style={styles.sectionHeader}>
+              <Ionicons name="image" size={20} color="#6D4AFF" />
+              <Text style={styles.sectionTitle}>Imagem do Alerta</Text>
+            </View>
             {imagem ? (
-              <View style={styles.imagemContainer}>
-                <Image source={{ uri: imagem }} style={styles.imagemPreview} />
-                <TouchableOpacity
-                  style={styles.removerImagemButton}
-                  onPress={() => setImagem(null)}
-                >
-                  <Ionicons name="close-circle" size={32} color="#EF4444" />
+              <View style={styles.imageContainer}>
+                <Image source={{ uri: imagem }} style={styles.imagePreview} />
+                <TouchableOpacity style={styles.removeButton} onPress={() => setImagem(null)}>
+                  <Ionicons name="close-circle" size={28} color="#EF4444" />
                 </TouchableOpacity>
               </View>
             ) : (
-              <TouchableOpacity style={styles.addImageButton} onPress={escolherImagem}>
-                <Ionicons name="image-outline" size={32} color="#6D4AFF" />
-                <Text style={styles.addImageText}>Adicionar Imagem</Text>
+              <TouchableOpacity style={styles.imagePicker} onPress={escolherImagem}>
+                <Ionicons name="cloud-upload-outline" size={40} color="#6D4AFF" />
+                <Text style={styles.imagePickerText}>Toque para adicionar imagem</Text>
               </TouchableOpacity>
             )}
           </View>
 
-          {/* Raio de Alcance */}
+          {/* Seção de Raio */}
           <View style={styles.section}>
-            <View style={styles.raioHeader}>
+            <View style={styles.sectionHeader}>
               <Ionicons name="location" size={20} color="#6D4AFF" />
-              <Text style={styles.label}>Raio de Alcance</Text>
+              <Text style={styles.sectionTitle}>Raio de Cobertura</Text>
             </View>
-            <Text style={styles.raioSubtitle}>
-              Jogadores neste raio receberão o alerta
-            </Text>
-
-            <View style={styles.raioOptionsContainer}>
-              {[5, 10, 15, 20, 30, 50].map((km) => (
+            <View style={styles.raioContainer}>
+              {[5, 10, 25, 50].map((raio) => (
                 <TouchableOpacity
-                  key={km}
-                  style={[
-                    styles.raioOption,
-                    raioKm === km && styles.raioOptionSelected,
-                  ]}
-                  onPress={() => setRaioKm(km)}
+                  key={raio}
+                  style={[styles.raioButton, raioKm === raio && styles.raioButtonActive]}
+                  onPress={() => setRaioKm(raio)}
                 >
-                  <Text
-                    style={[
-                      styles.raioOptionText,
-                      raioKm === km && styles.raioOptionTextSelected,
-                    ]}
-                  >
-                    {km} km
-                  </Text>
+                  <Text style={[styles.raioText, raioKm === raio && styles.raioTextActive]}>{raio}km</Text>
                 </TouchableOpacity>
               ))}
             </View>
           </View>
 
-          {/* Botão Enviar */}
-          <TouchableOpacity
-            style={[styles.enviarButton, loading && styles.enviarButtonDisabled]}
-            onPress={handleEnviarAlerta}
-            disabled={loading}
-          >
-            <Ionicons name="megaphone" size={24} color="#FFF" />
-            <Text style={styles.enviarButtonText}>
-              {loading ? "Enviando..." : "Enviar Alerta"}
-            </Text>
-          </TouchableOpacity>
+          {/* Seção de Data */}
+          <View style={styles.section}>
+            <View style={styles.sectionHeader}>
+              <Ionicons name="calendar" size={20} color="#6D4AFF" />
+              <Text style={styles.sectionTitle}>Validade (Opcional)</Text>
+            </View>
+            <TouchableOpacity style={styles.dateButton} onPress={() => setShowDatePicker(true)}>
+              <Ionicons name="calendar-outline" size={18} color="#6D4AFF" />
+              <Text style={styles.dateButtonText}>{validade ? formatarData(validade) : "Selecionar data"}</Text>
+            </TouchableOpacity>
 
-          <View style={{ height: 40 }} />
+            <Modal visible={showDatePicker} transparent={true} animationType="slide" onRequestClose={() => setShowDatePicker(false)}>
+              <View style={styles.modalOverlay}>
+                <View style={styles.modalContent}>
+                  <View style={styles.modalHeader}>
+                    <Text style={styles.modalTitle}>Selecionar Data</Text>
+                    <TouchableOpacity onPress={() => setShowDatePicker(false)}>
+                      <Ionicons name="close" size={28} color="#6B7280" />
+                    </TouchableOpacity>
+                  </View>
+                  <Calendar
+                    onDayPress={(day) => {
+                      setValidade(new Date(day.dateString));
+                      setShowDatePicker(false);
+                    }}
+                    markedDates={validade ? { [validade.toISOString().split('T')[0]]: { selected: true, selectedColor: '#6D4AFF' } } : {}}
+                    minDate={new Date().toISOString().split('T')[0]}
+                    theme={{
+                      selectedDayBackgroundColor: '#6D4AFF',
+                      selectedDayTextColor: '#FFF',
+                      todayTextColor: '#6D4AFF',
+                      arrowColor: '#6D4AFF',
+                      monthTextColor: '#1F2937',
+                      textMonthFontWeight: 'bold',
+                      textDayFontSize: 16,
+                      textMonthFontSize: 18,
+                    }}
+                  />
+                  <TouchableOpacity style={styles.modalButton} onPress={() => setShowDatePicker(false)}>
+                    <Text style={styles.modalButtonText}>Fechar</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </Modal>
+          </View>
+
+          {/* Botão com espaço extra */}
+          <View style={styles.buttonContainer}>
+            <TouchableOpacity
+              style={[styles.submitButton, loading && styles.submitButtonDisabled]}
+              onPress={handleEnviarAlerta}
+              disabled={loading}
+            >
+              <Ionicons name="megaphone" size={20} color="#FFF" />
+              <Text style={styles.submitButtonText}>{loading ? "Enviando..." : "Enviar Alerta"}</Text>
+            </TouchableOpacity>
+          </View>
         </ScrollView>
       </KeyboardAvoidingView>
-
-      {/* Modal de Calendário */}
-      <Modal visible={showDatePicker} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Selecionar Data</Text>
-              <TouchableOpacity onPress={() => setShowDatePicker(false)}>
-                <Ionicons name="close" size={28} color="#1F2937" />
-              </TouchableOpacity>
-            </View>
-
-            <Calendar
-              onDayPress={(day) => {
-                setDataEvento(new Date(day.dateString));
-                setShowDatePicker(false);
-              }}
-              markedDates={
-                dataEvento
-                  ? {
-                      [dataEvento.toISOString().split("T")[0]]: {
-                        selected: true,
-                        selectedColor: "#6D4AFF",
-                      },
-                    }
-                  : {}
-              }
-              minDate={new Date().toISOString().split("T")[0]}
-              theme={{
-                selectedDayBackgroundColor: "#6D4AFF",
-                todayTextColor: "#6D4AFF",
-                arrowColor: "#6D4AFF",
-              }}
-            />
-          </View>
-        </View>
-      </Modal>
     </View>
   );
 }
@@ -565,162 +511,156 @@ export default function EnviarAlertaScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#F3F4F6",
+    backgroundColor: "#F9FAFB",
   },
-  content: {
-    flex: 1,
-    padding: 20,
+  scrollContent: {
+    padding: 16,
   },
   section: {
     marginBottom: 24,
+    backgroundColor: "#FFF",
+    borderRadius: 16,
+    padding: 16,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    elevation: 2,
   },
-  label: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: "#1F2937",
-    marginBottom: 8,
-  },
-  tipoContainer: {
-    flexDirection: "row",
-    gap: 8,
-  },
-  tipoButton: {
-    flex: 1,
+  sectionHeader: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
+    marginBottom: 12,
+  },
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: "#1F2937",
+    marginLeft: 10,
+  },
+
+  tipoContainer: {
+    flexDirection: "row",
+    gap: 12,
+  },
+  tipoBtn: {
+    flex: 1,
     paddingVertical: 12,
-    paddingHorizontal: 12,
+    paddingHorizontal: 16,
     borderRadius: 12,
-    backgroundColor: "#FFF",
     borderWidth: 2,
     borderColor: "#E5E7EB",
+    backgroundColor: "#FFF",
+    alignItems: "center",
   },
-  tipoButtonActive: {
-    backgroundColor: "#6D4AFF",
+  tipoBtnActive: {
     borderColor: "#6D4AFF",
+    backgroundColor: "#EEF2FF",
   },
-  tipoText: {
+  tipoBtnText: {
     fontSize: 13,
     fontWeight: "600",
     color: "#6B7280",
   },
-  tipoTextActive: {
-    color: "#FFF",
+  tipoBtnTextActive: {
+    color: "#6D4AFF",
   },
+
   input: {
-    backgroundColor: "#FFF",
+    backgroundColor: "#F3F4F6",
     borderRadius: 12,
-    padding: 16,
-    fontSize: 16,
+    padding: 13,
+    fontSize: 14,
     color: "#1F2937",
     borderWidth: 1,
     borderColor: "#E5E7EB",
+    marginBottom: 10,
   },
   textArea: {
-    height: 120,
+    height: 90,
     textAlignVertical: "top",
+    marginBottom: 0,
+  },
+  row: {
+    flexDirection: "row",
+  },
+  imagePicker: {
+    backgroundColor: "#F3F4F6",
+    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: "#E5E7EB",
+    borderStyle: "dashed",
+    paddingVertical: 32,
+    paddingHorizontal: 16,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  imagePickerText: {
+    fontSize: 14,
+    color: "#6B7280",
+    marginTop: 10,
+    textAlign: "center",
+  },
+  imageContainer: {
+    position: "relative",
+    borderRadius: 12,
+    overflow: "hidden",
+    backgroundColor: "#F3F4F6",
+  },
+  imagePreview: {
+    width: "100%",
+    height: 280,
+    resizeMode: "contain",
+    backgroundColor: "#F3F4F6",
+  },
+  removeButton: {
+    position: "absolute",
+    top: 10,
+    right: 10,
+    backgroundColor: "#FFF",
+    borderRadius: 14,
+  },
+  raioContainer: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  raioButton: {
+    flex: 1,
+    backgroundColor: "#F3F4F6",
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 8,
+    alignItems: "center",
+    borderWidth: 2,
+    borderColor: "#E5E7EB",
+  },
+  raioButtonActive: {
+    backgroundColor: "#EEF2FF",
+    borderColor: "#6D4AFF",
+  },
+  raioText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: "#6B7280",
+  },
+  raioTextActive: {
+    color: "#6D4AFF",
   },
   dateButton: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
-    backgroundColor: "#FFF",
+    backgroundColor: "#F3F4F6",
     borderRadius: 12,
-    padding: 16,
+    padding: 13,
     borderWidth: 1,
     borderColor: "#E5E7EB",
+    gap: 10,
   },
   dateButtonText: {
-    fontSize: 16,
+    fontSize: 14,
     color: "#1F2937",
-  },
-  imagemContainer: {
-    position: "relative",
-  },
-  imagemPreview: {
-    width: "100%",
-    height: 200,
-    borderRadius: 12,
-    backgroundColor: "#E5E7EB",
-  },
-  removerImagemButton: {
-    position: "absolute",
-    top: 8,
-    right: 8,
-    backgroundColor: "#FFF",
-    borderRadius: 16,
-  },
-  addImageButton: {
-    backgroundColor: "#FFF",
-    borderRadius: 12,
-    padding: 32,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 2,
-    borderColor: "#E5E7EB",
-    borderStyle: "dashed",
-  },
-  addImageText: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: "#6D4AFF",
-    marginTop: 8,
-  },
-  raioHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    marginBottom: 4,
-  },
-  raioSubtitle: {
-    fontSize: 13,
-    color: "#6B7280",
-    marginBottom: 12,
-  },
-  raioOptionsContainer: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  raioOption: {
-    paddingVertical: 12,
-    paddingHorizontal: 20,
-    borderRadius: 12,
-    backgroundColor: "#FFF",
-    borderWidth: 2,
-    borderColor: "#E5E7EB",
-  },
-  raioOptionSelected: {
-    backgroundColor: "#6D4AFF",
-    borderColor: "#6D4AFF",
-  },
-  raioOptionText: {
-    fontSize: 15,
-    fontWeight: "600",
-    color: "#6B7280",
-  },
-  raioOptionTextSelected: {
-    color: "#FFF",
-  },
-  enviarButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 12,
-    backgroundColor: "#6D4AFF",
-    borderRadius: 16,
-    padding: 18,
-    marginTop: 8,
-  },
-  enviarButtonDisabled: {
-    opacity: 0.5,
-  },
-  enviarButtonText: {
-    fontSize: 18,
-    fontWeight: "700",
-    color: "#FFF",
+    fontWeight: "500",
   },
   modalOverlay: {
     flex: 1,
@@ -732,9 +672,14 @@ const styles = StyleSheet.create({
   modalContent: {
     backgroundColor: "#FFF",
     borderRadius: 20,
-    padding: 20,
     width: "100%",
     maxWidth: 400,
+    padding: 20,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 8,
   },
   modalHeader: {
     flexDirection: "row",
@@ -746,5 +691,45 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: "700",
     color: "#1F2937",
+  },
+  modalButton: {
+    backgroundColor: "#6D4AFF",
+    borderRadius: 12,
+    padding: 14,
+    alignItems: "center",
+    marginTop: 20,
+  },
+  modalButtonText: {
+    fontSize: 16,
+    fontWeight: "600",
+    color: "#FFF",
+  },
+  buttonContainer: {
+    paddingHorizontal: 0,
+    paddingBottom: 40,
+  },
+  submitButton: {
+    flexDirection: "row",
+    backgroundColor: "#6D4AFF",
+    borderRadius: 14,
+    paddingVertical: 16,
+    paddingHorizontal: 24,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+    shadowColor: "#6D4AFF",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 5,
+  },
+  submitButtonDisabled: {
+    backgroundColor: "#9CA3AF",
+    shadowOpacity: 0,
+  },
+  submitButtonText: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: "#FFF",
   },
 });

@@ -1,6 +1,3 @@
-// app/servicos/index.tsx
-// Página de Serviços de Saúde - COM DADOS REAIS
-
 import { Ionicons } from "@expo/vector-icons";
 import * as Location from "expo-location";
 import { useRouter } from "expo-router";
@@ -42,7 +39,7 @@ interface Servico {
   distancia?: number;
   areas_atuacao?: string[];
   tipo: string;
-  plan_type?: string; // free ou premium
+  plan_type?: string;
 }
 
 type SortOption = "distancia" | "avaliacao" | "preco";
@@ -78,9 +75,9 @@ export default function ServicosScreen() {
     latitude: number;
     longitude: number;
   } | null>(null);
-  const [raioMaximo, setRaioMaximo] = useState<number>(50); // Raio padrão: 50km
+  const [raioMaximo, setRaioMaximo] = useState<number>(50);
   const [showRaioModal, setShowRaioModal] = useState(false);
-  const [tipoFiltro, setTipoFiltro] = useState<string>("todos"); // Filtro por profissão
+  const [tipoFiltro, setTipoFiltro] = useState<string>("todos");
   const [showTipoModal, setShowTipoModal] = useState(false);
 
   useEffect(() => {
@@ -94,14 +91,25 @@ export default function ServicosScreen() {
 
   async function loadUserLocation() {
     try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== "granted") return;
-
-      const location = await Location.getCurrentPositionAsync({});
-      setUserLocation({
-        latitude: location.coords.latitude,
-        longitude: location.coords.longitude,
-      });
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user) {
+        const { data: profile } = await supabase
+          .from('profiles')
+          .select('city, state, latitude, longitude')
+          .eq('id', user.id)
+          .single();
+        
+        if (profile) {
+          if (profile.latitude && profile.longitude) {
+            const lat = typeof profile.latitude === 'string' ? parseFloat(profile.latitude) : profile.latitude;
+            const lon = typeof profile.longitude === 'string' ? parseFloat(profile.longitude) : profile.longitude;
+            setUserLocation({
+              latitude: lat,
+              longitude: lon,
+            });
+          }
+        }
+      }
     } catch (error) {
     }
   }
@@ -110,27 +118,23 @@ export default function ServicosScreen() {
     try {
       setLoading(true);
 
-      // Buscar servicos
       const { data, error } = await supabase
         .from("profiles")
-        .select("id, name, bio, city, state, latitude, longitude, telefone, whatsapp, foto_url, servico_preco_medio, servico_especialidades, servico_whatsapp, categoria_servico, plan_type")
+        .select("id, name, bio, descricao, city, state, latitude, longitude, telefone, whatsapp, foto_url, categoria_servico, servico_preco_medio, servico_especialidades, servico_whatsapp, plan_type")
         .eq("tipo_conta", "empresa")
         .eq("tipo_empresa", "servico")
         .order("name");
 
       if (error) throw error;
 
-      // Buscar avaliações e áreas para cada servico
       const servicosComDados = await Promise.all(
         (data || []).map(async (profile: any) => {
-          // Buscar avaliações
           const { data: avaliacoes } = await supabase
             .from("avaliacoes")
             .select("nota")
             .eq("avaliado_id", profile.id)
             .eq("tipo_avaliado", "servico");
 
-          // Buscar áreas de atuação
           const { data: areas } = await supabase
             .from("servico_areas_atuacao")
             .select("local")
@@ -142,10 +146,24 @@ export default function ServicosScreen() {
               ? avaliacoes.reduce((acc, curr) => acc + curr.nota, 0) / avaliacoes.length
               : 0;
 
+          let distancia: number | undefined;
+          const lat = typeof profile.latitude === 'string' ? parseFloat(profile.latitude) : profile.latitude;
+          const lon = typeof profile.longitude === 'string' ? parseFloat(profile.longitude) : profile.longitude;
+          if (userLocation && lat && lon) {
+            distancia = calcularDistancia(
+              userLocation.latitude,
+              userLocation.longitude,
+              lat,
+              lon
+            );
+          }
+
+          console.log('🔍 SERVICO RAW:', profile.id, '| bio:', profile.bio, '| descricao:', profile.descricao);
+
           const servico = {
             id: profile.id,
             nome: profile.name,
-            descricao: profile.bio,
+            descricao: profile.descricao || profile.bio,
             especialidade: profile.servico_especialidades?.[0] || null,
             especialidades: profile.servico_especialidades || [],
             cidade: profile.city || "Não informado",
@@ -155,41 +173,27 @@ export default function ServicosScreen() {
             telefone: profile.telefone,
             whatsapp: profile.servico_whatsapp || profile.whatsapp,
             foto_url: profile.foto_url,
-            preco_medio: profile.servico_preco_medio ? parseFloat(profile.servico_preco_medio) : null,
-            avaliacao: Number(avaliacaoMedia.toFixed(1)),
+            preco_medio: profile.servico_preco_medio,
+            avaliacao: avaliacaoMedia,
             total_avaliacoes: avaliacoes?.length || 0,
-            areas_atuacao: areas?.map(a => a.local) || [],
-            tipo: profile.categoria_servico || "servico",
-            plan_type: profile.plan_type || "free",
+            areas_atuacao: areas?.map((a: any) => a.local) || [],
+            tipo: profile.categoria_servico,
+            plan_type: profile.plan_type,
+            distancia,
           };
-          
-          // Calcular distância se tiver localização
-          if (userLocation && servico.latitude && servico.longitude) {
-            const distancia = calculateDistance(
-              userLocation.latitude,
-              userLocation.longitude,
-              servico.latitude,
-              servico.longitude
-            );
-            return { ...servico, distancia };
-          }
+
           return servico;
         })
       );
 
       setServicos(servicosComDados);
+      setLoading(false);
     } catch (error) {
-    } finally {
       setLoading(false);
     }
   }
 
-  function calculateDistance(
-    lat1: number,
-    lon1: number,
-    lat2: number,
-    lon2: number
-  ): number {
+  function calcularDistancia(lat1: number, lon1: number, lat2: number, lon2: number): number {
     const R = 6371;
     const dLat = ((lat2 - lat1) * Math.PI) / 180;
     const dLon = ((lon2 - lon1) * Math.PI) / 180;
@@ -204,192 +208,136 @@ export default function ServicosScreen() {
   }
 
   function filterAndSortServicos() {
-    let filtered = [...servicos];
+    let filtrados = servicos;
 
-    // Filtrar por tipo de profissão
-    if (tipoFiltro !== "todos") {
-      filtered = filtered.filter(servico => servico.tipo === tipoFiltro);
-    }
-
-    // Filtrar por raio de distância (mas mostrar todos se não tiver localização)
-    if (userLocation && raioMaximo > 0 && raioMaximo < 999) {
-      filtered = filtered.filter(servico => {
-        // Se o serviço não tem distância calculada, mostrar mesmo assim
-        if (!servico.distancia) return true;
-        return servico.distancia <= raioMaximo;
-      });
-    }
-
-    // Filtrar por texto de busca
-    if (searchText.trim()) {
-      const search = searchText.toLowerCase();
-      filtered = filtered.filter(
-        (servico) =>
-          servico.nome.toLowerCase().includes(search) ||
-          servico.cidade.toLowerCase().includes(search) ||
-          servico.especialidade?.toLowerCase().includes(search) ||
-          servico.descricao?.toLowerCase().includes(search)
+    if (searchText) {
+      filtrados = filtrados.filter((s) =>
+        s.nome.toLowerCase().includes(searchText.toLowerCase())
       );
     }
 
-    filtered.sort((a, b) => {
-      switch (sortBy) {
-        case "distancia":
-          return (a.distancia || 999) - (b.distancia || 999);
-        case "avaliacao":
-          return (b.avaliacao || 0) - (a.avaliacao || 0);
-        case "preco":
-          return (a.preco_medio || 999) - (b.preco_medio || 999);
-        default:
-          return 0;
-      }
-    });
+    if (tipoFiltro !== "todos") {
+      filtrados = filtrados.filter((s) => s.tipo === tipoFiltro);
+    }
 
-    setServicosFiltrados(filtered);
+    if (userLocation && raioMaximo) {
+      filtrados = filtrados.filter((s) => !s.distancia || s.distancia <= raioMaximo);
+    }
+
+    if (sortBy === "distancia" && userLocation) {
+      filtrados.sort((a, b) => (a.distancia || Infinity) - (b.distancia || Infinity));
+    } else if (sortBy === "avaliacao") {
+      filtrados.sort((a, b) => b.avaliacao - a.avaliacao);
+    } else if (sortBy === "preco") {
+      filtrados.sort((a, b) => (a.preco_medio || 0) - (b.preco_medio || 0));
+    }
+
+    setServicosFiltrados(filtrados);
   }
 
   async function onRefresh() {
     setRefreshing(true);
-    await loadUserLocation();
     await loadServicos();
     setRefreshing(false);
   }
 
-  function openWhatsApp(whatsapp: string | null) {
+  function openWhatsApp(whatsapp: string | null, nome: string) {
     if (!whatsapp) return;
     const cleaned = whatsapp.replace(/\D/g, "");
-    const url = `https://wa.me/55${cleaned}`;
+    const message = `Olá, ${nome}! Vi seu perfil no +Tennis e gostaria de agendar uma consulta.`;
+    const encodedMessage = encodeURIComponent(message);
+    const url = `https://wa.me/55${cleaned}?text=${encodedMessage}`;
     Linking.openURL(url);
   }
 
   function renderServicoCard({ item }: { item: Servico }) {
+    const urlNormalizada = normalizeImageUrl(item.foto_url);
     const tipoLabel = TIPO_SERVICO_LABELS[item.tipo] || item.tipo;
-    const tipoIcon = TIPO_SERVICO_ICONS[item.tipo] || "person";
-    const especialidadesLista = item.especialidades.slice(0, 3);
 
     return (
-      <TouchableOpacity 
-        style={styles.card} 
-        activeOpacity={0.9}
-        onPress={() => router.push({ pathname: '/servicos/[id]', params: { id: item.id } } as any)}
-      >
-        {/* Header: Foto + Nome + Especialidades */}
-        <View style={styles.cardHeader}>
-          {/* Foto grande */}
-          <View style={styles.photoContainer}>
-            {(() => {
-              const urlNormalizada = normalizeImageUrl(item.foto_url);
-              return urlNormalizada ? (
+      <View style={styles.card}>
+        {/* PARTE SUPERIOR: Foto, Badge, Nome, Tipo, Especialidades, Preço */}
+        <TouchableOpacity 
+          style={styles.cardTop}
+          activeOpacity={0.9}
+          onPress={() => router.push({ pathname: '/servicos/[id]', params: { id: item.id } } as any)}
+        >
+          <View style={styles.topContent}>
+            {/* Foto pequena + Badge */}
+            <View style={styles.photoContainer}>
+              {urlNormalizada ? (
                 <Image 
                   source={{ uri: urlNormalizada }} 
-                  style={styles.photoLarge}
-                  onError={(e) => {
-                  }}
+                  style={styles.photoSmall}
                 />
               ) : (
-                <View style={styles.photoPlaceholderLarge}>
-                  <Ionicons name="person" size={48} color="#9CA3AF" />
+                <View style={styles.photoPlaceholderSmall}>
+                  <Ionicons name="person" size={24} color="#9CA3AF" />
                 </View>
-              );
-            })()}
-            
-            {/* Badge Premium */}
-            {item.plan_type === 'premium' && (
-              <View style={styles.premiumBadgeCard}>
-                <Ionicons name="star" size={10} color="#FFD700" />
-                <Text style={styles.premiumBadgeCardText}>PREMIUM</Text>
-              </View>
-            )}
-          </View>
+              )}
+              
+              {item.plan_type === 'premium' && (
+                <View style={styles.premiumBadgeSmall}>
+                  <Ionicons name="tennisball" size={8} color="#fff" />
+                  <Text style={styles.premiumBadgeSmallText}>PREMIUM</Text>
+                </View>
+              )}
+            </View>
 
-          {/* Nome + Tipo + Especialidades */}
-          <View style={styles.headerRight}>
-            <Text style={styles.servicoName}>{item.nome}</Text>
-            <Text style={styles.tipoServicoLabel}>{tipoLabel}</Text>
-            {especialidadesLista.length > 0 && (
-              <View>
-                <Text style={styles.especialidadesLabel}>Especialidades</Text>
+            {/* Info: Nome, Tipo, Especialidades */}
+            <View style={styles.topInfo}>
+              <Text style={styles.servicoName}>{item.nome}</Text>
+              <Text style={styles.servicoType}>{tipoLabel}</Text>
+              {item.especialidades.length > 0 && (
                 <Text style={styles.especialidadesText} numberOfLines={1}>
-                  {especialidadesLista.join(" • ")}
+                  {item.especialidades.slice(0, 3).join(" • ")}
                 </Text>
-              </View>
-            )}
-          </View>
-        </View>
-
-        {/* Divisória */}
-        <View style={styles.sectionDivider} />
-
-        {/* Seção: Sobre o servico */}
-        {item.descricao && (
-          <>
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Sobre o servico:</Text>
-              <Text style={styles.sectionContent} numberOfLines={3}>
-                {item.descricao}
-              </Text>
-            </View>
-            <View style={styles.sectionDivider} />
-          </>
-        )}
-
-        {/* Seção: Área de atuação */}
-        {item.areas_atuacao && item.areas_atuacao.length > 0 && (
-          <>
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Área de atuação</Text>
-              <Text style={styles.areasText} numberOfLines={2}>
-                {item.areas_atuacao.join(" / ")}
-              </Text>
-            </View>
-            <View style={styles.sectionDivider} />
-          </>
-        )}
-
-        {/* Grid de 3 colunas: Preço | Avaliação | WhatsApp */}
-        <View style={styles.bottomGrid}>
-          {/* Preço médio */}
-          {item.preco_medio && (
-            <View style={styles.gridItem}>
-              <Text style={styles.gridLabel}>Preço médio</Text>
-              <Text style={styles.gridValue}>R$ {item.preco_medio.toFixed(0)}</Text>
-            </View>
-          )}
-
-          {/* Avaliação */}
-          <View style={styles.gridItem}>
-            <Text style={styles.gridLabel}>Avaliação</Text>
-            <View style={styles.ratingContainer}>
-              <Ionicons name="star" size={14} color="#F59E0B" />
-              <Text style={styles.gridValue}>
-                {item.avaliacao > 0 ? item.avaliacao.toFixed(1) : "Novo"}
-              </Text>
-              {item.total_avaliacoes > 0 && (
-                <Text style={styles.ratingCount}>({item.total_avaliacoes})</Text>
+              )}
+              {item.preco_medio && (
+                <View style={styles.priceRow}>
+                  <Ionicons name="cash" size={14} color="#6D4AFF" />
+                  <Text style={styles.priceValue}>R$ {item.preco_medio.toFixed(0)}/h</Text>
+                </View>
               )}
             </View>
           </View>
+        </TouchableOpacity>
 
-          {/* WhatsApp */}
-          <TouchableOpacity
-            style={styles.gridItemButton}
-            onPress={(e) => {
-              e.stopPropagation();
-              openWhatsApp(item.whatsapp);
-            }}
+        {/* PARTE DO MEIO: Descrição */}
+        {(item.descricao && item.descricao.trim().length > 0) ? (
+          <View style={styles.cardMiddle}>
+            <Text style={styles.descriptionText} numberOfLines={2}>
+              {item.descricao}
+            </Text>
+          </View>
+        ) : null}
+
+        {/* PARTE INFERIOR: Botões */}
+        <View style={styles.cardBottom}>
+          <TouchableOpacity 
+            style={[styles.actionButton, styles.verMaisButton]}
+            onPress={() => router.push({ pathname: '/servicos/[id]', params: { id: item.id } } as any)}
           >
-            <Ionicons name="logo-whatsapp" size={20} color="#25D366" />
-            <Text style={styles.whatsappLabel}>WhatsApp</Text>
+            <Text style={styles.verMaisText}>Ver mais</Text>
+            <Ionicons name="chevron-forward" size={16} color="#6D4AFF" />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.actionButton, styles.whatsappButton]}
+            onPress={() => openWhatsApp(item.whatsapp, item.nome)}
+          >
+            <Ionicons name="logo-whatsapp" size={18} color="#FFF" />
+            <Text style={styles.whatsappButtonText}>WhatsApp</Text>
           </TouchableOpacity>
         </View>
-      </TouchableOpacity>
+      </View>
     );
   }
 
   if (loading) {
     return (
       <View style={styles.container}>
-        <AppHeader title="Servicos" subtitle="Encontre profissionais" showBack />
+        <AppHeader title="Serviços" subtitle="Encontre profissionais" showBack />
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color="#6D4AFF" />
         </View>
@@ -429,20 +377,6 @@ export default function ServicosScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* Filtro de Profissão */}
-      <View style={styles.tipoFiltroContainer}>
-        <TouchableOpacity
-          style={styles.tipoSelectButton}
-          onPress={() => setShowTipoModal(true)}
-        >
-          <Ionicons name="briefcase-outline" size={20} color="#6D4AFF" />
-          <Text style={styles.tipoSelectText}>
-            {tipoFiltro === "todos" ? "Todas as profissões" : TIPO_SERVICO_LABELS[tipoFiltro]}
-          </Text>
-          <Ionicons name="chevron-down" size={20} color="#6D4AFF" />
-        </TouchableOpacity>
-      </View>
-
       <FlatList
         data={servicosFiltrados}
         renderItem={renderServicoCard}
@@ -453,67 +387,13 @@ export default function ServicosScreen() {
         }
         ListEmptyComponent={
           <View style={styles.emptyContainer}>
-            <Ionicons name="people-outline" size={64} color="#D1D5DB" />
+            <Ionicons name="briefcase-outline" size={64} color="#D1D5DB" />
             <Text style={styles.emptyText}>
               {searchText ? "Nenhum serviço encontrado" : "Nenhum serviço disponível"}
             </Text>
           </View>
         }
       />
-
-      {/* Modal de Filtro por Profissão */}
-      <Modal
-        visible={showTipoModal}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowTipoModal(false)}
-      >
-        <TouchableOpacity
-          style={styles.modalOverlay}
-          activeOpacity={1}
-          onPress={() => setShowTipoModal(false)}
-        >
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Filtrar por profissão</Text>
-
-            <TouchableOpacity
-              style={[styles.sortOption, tipoFiltro === "todos" && styles.sortOptionActive]}
-              onPress={() => {
-                setTipoFiltro("todos");
-                setShowTipoModal(false);
-              }}
-            >
-              <Ionicons name="apps-outline" size={20} color={tipoFiltro === "todos" ? "#6D4AFF" : "#6B7280"} />
-              <Text style={[styles.sortOptionText, tipoFiltro === "todos" && styles.sortOptionTextActive]}>
-                Todas as profissões
-              </Text>
-            </TouchableOpacity>
-
-            {Object.entries(TIPO_SERVICO_LABELS).map(([key, label]) => (
-              <TouchableOpacity
-                key={key}
-                style={[styles.sortOption, tipoFiltro === key && styles.sortOptionActive]}
-                onPress={() => {
-                  setTipoFiltro(key);
-                  setShowTipoModal(false);
-                }}
-              >
-                <Ionicons name={TIPO_SERVICO_ICONS[key]} size={20} color={tipoFiltro === key ? "#6D4AFF" : "#6B7280"} />
-                <Text style={[styles.sortOptionText, tipoFiltro === key && styles.sortOptionTextActive]}>
-                  {label}
-                </Text>
-              </TouchableOpacity>
-            ))}
-
-            <TouchableOpacity
-              style={styles.closeButton}
-              onPress={() => setShowTipoModal(false)}
-            >
-              <Text style={styles.closeButtonText}>Fechar</Text>
-            </TouchableOpacity>
-          </View>
-        </TouchableOpacity>
-      </Modal>
 
       {/* Modal de Ordenação */}
       <Modal
@@ -527,48 +407,42 @@ export default function ServicosScreen() {
           activeOpacity={1}
           onPress={() => setShowSortModal(false)}
         >
-          <View style={styles.modalContent}>
+          <TouchableOpacity style={styles.modalContent} activeOpacity={1}>
             <Text style={styles.modalTitle}>Ordenar por</Text>
+            {(["avaliacao", "preco", "distancia"] as SortOption[]).map((option) => (
+              <TouchableOpacity
+                key={option}
+                style={[
+                  styles.modalOption,
+                  sortBy === option && styles.modalOptionSelected,
+                ]}
+                onPress={() => {
+                  setSortBy(option);
+                  setShowSortModal(false);
+                }}
+              >
+                <Text
+                  style={[
+                    styles.modalOptionText,
+                    sortBy === option && styles.modalOptionTextSelected,
+                  ]}
+                >
+                  {option === "avaliacao"
+                    ? "Avaliação"
+                    : option === "preco"
+                    ? "Preço"
+                    : "Distância"}
+                </Text>
+              </TouchableOpacity>
+            ))}
 
             <TouchableOpacity
-              style={[styles.sortOption, sortBy === "distancia" && styles.sortOptionActive]}
-              onPress={() => {
-                setSortBy("distancia");
-                setShowSortModal(false);
-              }}
+              style={styles.closeButton}
+              onPress={() => setShowSortModal(false)}
             >
-              <Ionicons name="location-outline" size={20} color={sortBy === "distancia" ? "#6D4AFF" : "#6B7280"} />
-              <Text style={[styles.sortOptionText, sortBy === "distancia" && styles.sortOptionTextActive]}>
-                Distância
-              </Text>
+              <Text style={styles.closeButtonText}>Fechar</Text>
             </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.sortOption, sortBy === "avaliacao" && styles.sortOptionActive]}
-              onPress={() => {
-                setSortBy("avaliacao");
-                setShowSortModal(false);
-              }}
-            >
-              <Ionicons name="star-outline" size={20} color={sortBy === "avaliacao" ? "#6D4AFF" : "#6B7280"} />
-              <Text style={[styles.sortOptionText, sortBy === "avaliacao" && styles.sortOptionTextActive]}>
-                Avaliação
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.sortOption, sortBy === "preco" && styles.sortOptionActive]}
-              onPress={() => {
-                setSortBy("preco");
-                setShowSortModal(false);
-              }}
-            >
-              <Ionicons name="cash-outline" size={20} color={sortBy === "preco" ? "#6D4AFF" : "#6B7280"} />
-              <Text style={[styles.sortOptionText, sortBy === "preco" && styles.sortOptionTextActive]}>
-                Preço
-              </Text>
-            </TouchableOpacity>
-          </View>
+          </TouchableOpacity>
         </TouchableOpacity>
       </Modal>
 
@@ -584,38 +458,28 @@ export default function ServicosScreen() {
           activeOpacity={1}
           onPress={() => setShowRaioModal(false)}
         >
-          <View style={styles.modalContent}>
+          <TouchableOpacity style={styles.modalContent} activeOpacity={1}>
             <Text style={styles.modalTitle}>Raio de busca</Text>
-            <Text style={styles.modalSubtitle}>Mostrar serviços em um raio de:</Text>
-
-            {[10, 25, 50, 100, 999].map((raio) => (
+            {[10, 25, 50, 100].map((raio) => (
               <TouchableOpacity
                 key={raio}
                 style={[
-                  styles.sortOption,
-                  raioMaximo === raio && styles.sortOptionActive,
+                  styles.modalOption,
+                  raioMaximo === raio && styles.modalOptionSelected,
                 ]}
                 onPress={() => {
                   setRaioMaximo(raio);
                   setShowRaioModal(false);
                 }}
               >
-                <Ionicons
-                  name="location"
-                  size={20}
-                  color={raioMaximo === raio ? "#6D4AFF" : "#6B7280"}
-                />
                 <Text
                   style={[
-                    styles.sortOptionText,
-                    raioMaximo === raio && styles.sortOptionTextActive,
+                    styles.modalOptionText,
+                    raioMaximo === raio && styles.modalOptionTextSelected,
                   ]}
                 >
-                  {raio === 999 ? 'Sem limite' : `${raio} km`}
+                  {raio}km
                 </Text>
-                {raioMaximo === raio && (
-                  <Ionicons name="checkmark" size={20} color="#6D4AFF" />
-                )}
               </TouchableOpacity>
             ))}
 
@@ -625,7 +489,7 @@ export default function ServicosScreen() {
             >
               <Text style={styles.closeButtonText}>Fechar</Text>
             </TouchableOpacity>
-          </View>
+          </TouchableOpacity>
         </TouchableOpacity>
       </Modal>
 
@@ -649,12 +513,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 16,
     gap: 12,
+    backgroundColor: "#FFF",
+    borderBottomWidth: 1,
+    borderBottomColor: "#E5E7EB",
   },
   searchBar: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#FFF",
+    backgroundColor: "#F9FAFB",
     borderRadius: 24,
     paddingHorizontal: 16,
     paddingVertical: 0,
@@ -686,7 +553,7 @@ const styles = StyleSheet.create({
   filterButton: {
     width: 48,
     height: 48,
-    backgroundColor: "#FFF",
+    backgroundColor: "#F9FAFB",
     borderRadius: 24,
     justifyContent: "center",
     alignItems: "center",
@@ -700,364 +567,139 @@ const styles = StyleSheet.create({
   card: {
     backgroundColor: "#FFF",
     borderRadius: 16,
-    padding: 20,
     marginBottom: 16,
+    borderWidth: 1,
+    borderColor: "#dedede",
     shadowColor: "#000",
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.1,
     shadowRadius: 8,
     elevation: 3,
+    overflow: "hidden",
   },
-  divider: {
-    height: 1,
-    backgroundColor: "#F3F4F6",
-    marginVertical: 12,
+  cardTop: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
   },
-  cardHeader: {
+  topContent: {
     flexDirection: "row",
-    gap: 16,
-    marginBottom: 16,
+    gap: 12,
+    alignItems: "flex-start",
   },
   photoContainer: {
     position: "relative",
   },
-  premiumBadgeCard: {
-    position: "absolute",
-    bottom:-20,
-    left: 2,
-    right: 2,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#6D4AFF",
-    paddingHorizontal: 4,
-    paddingVertical: 2,
+  photoSmall: {
+    width: 60,
+    height: 60,
     borderRadius: 8,
-    gap: 2,
   },
-  premiumBadgeCardText: {
-    color: "#FFD700",
-    fontSize: 8,
-    fontWeight: "bold",
-    letterSpacing: 0.3,
-  },
-  photoLarge: {
-    width: 80,
-    height: 80,
-    borderRadius: 12,
-  },
-  photoPlaceholderLarge: {
-    width: 80,
-    height: 80,
-    borderRadius: 12,
+  photoPlaceholderSmall: {
+    width: 60,
+    height: 60,
+    borderRadius: 8,
     backgroundColor: "#F3F4F6",
     justifyContent: "center",
     alignItems: "center",
   },
-  headerRight: {
+  premiumBadgeSmall: {
+    position: "absolute",
+    bottom: 0,
+    right: 0,
+    backgroundColor: "#6D4AFF",
+    borderRadius: 12,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    marginBottom: -15,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
+  },
+  premiumBadgeSmallText: {
+    fontSize: 8,
+    fontWeight: "700",
+    color: "#FFF",
+  },
+  topInfo: {
     flex: 1,
-    justifyContent: "center",
+    gap: 4,
   },
   servicoName: {
-    fontSize: 18,
-    fontWeight: "700",
-    color: "#1F2937",
-    marginBottom: 4,
-  },
-  tipoServicoLabel: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#6D4AFF",
-    marginBottom: 8,
-  },
-  especialidadesLabel: {
-    fontSize: 11,
-    color: "#9CA3AF",
-    marginBottom: 2,
-  },
-  especialidadesText: {
-    fontSize: 13,
-    color: "#6D4AFF",
-    fontWeight: "700",
-    lineHeight: 18,
-  },
-  sectionDivider: {
-    height: 1,
-    backgroundColor: "#E5E7EB",
-    marginVertical: 16,
-  },
-  section: {
-    gap: 8,
-  },
-  sectionTitle: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: "#6B7280",
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
-  },
-  sectionContent: {
-    fontSize: 14,
-    color: "#1F2937",
-    lineHeight: 20,
-  },
-  areasText: {
-    fontSize: 14,
-    color: "#1F2937",
-    lineHeight: 20,
-  },
-  bottomGrid: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  gridItem: {
-    flex: 1,
-    alignItems: "center",
-  },
-  gridLabel: {
-    fontSize: 11,
-    color: "#9CA3AF",
-    marginBottom: 4,
-  },
-  gridValue: {
     fontSize: 16,
     fontWeight: "700",
     color: "#1F2937",
   },
-  ratingContainer: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-  },
-  ratingCount: {
+  servicoType: {
     fontSize: 12,
     color: "#9CA3AF",
   },
-  gridItemButton: {
-    flex: 1,
-    alignItems: "center",
-    gap: 4,
-  },
-  whatsappLabel: {
-    fontSize: 11,
-    color: "#25D366",
-    fontWeight: "600",
-  },
-  specialtyBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    alignSelf: "flex-start",
-  },
-  specialtyText: {
+  especialidadesText: {
     fontSize: 12,
     color: "#6D4AFF",
     fontWeight: "600",
   },
-  ratingBadge: {
+  priceRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
+    gap: 6,
     marginTop: 4,
   },
-  ratingText: {
+  priceValue: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#6D4AFF",
+  },
+  cardMiddle: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+    borderTopColor: "#E5E7EB",
+  },
+  descriptionText: {
     fontSize: 13,
-    fontWeight: "700",
-    color: "#1F2937",
-  },
-  // Estilos premium
-  cardPremium: {
-    borderWidth: 2,
-    borderColor: "#F59E0B",
-    shadowColor: "#F59E0B",
-    shadowOpacity: 0.2,
-  },
-  premiumCornerBadge: {
-    position: "absolute",
-    top: 12,
-    right: 12,
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: "#F59E0B",
-    justifyContent: "center",
-    alignItems: "center",
-    zIndex: 10,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 4,
-    elevation: 4,
-  },
-  cardHeaderPremium: {
-    backgroundColor: "#FFFBEB",
-  },
-  premiumPhotoBadge: {
-    position: "absolute",
-    bottom: 0,
-    right: 0,
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: "#FFF",
-    justifyContent: "center",
-    alignItems: "center",
-    borderWidth: 2,
-    borderColor: "#F59E0B",
-  },
-  nameRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    marginBottom: 4,
-  },
-  premiumBadgeInline: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 3,
-    backgroundColor: "#FEF3C7",
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 8,
-  },
-  premiumText: {
-    fontSize: 10,
-    fontWeight: "700",
-    color: "#F59E0B",
-  },
-  ratingRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-  },
-  starsContainer: {
-    flexDirection: "row",
-    gap: 2,
-  },
-  newBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: "#EEF2FF",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-  },
-  newText: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: "#6D4AFF",
-  },
-  especialidadesRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 6,
-    marginTop: 12,
-  },
-  especialidadeChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: "#EEF2FF",
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 12,
-  },
-  especialidadeChipText: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: "#6D4AFF",
-  },
-  moreChip: {
-    backgroundColor: "#F3F4F6",
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 12,
-  },
-  moreChipText: {
-    fontSize: 11,
-    fontWeight: "600",
     color: "#6B7280",
+    lineHeight: 18,
   },
-  areasRow: {
+  cardBottom: {
     flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 6,
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+    borderTopColor: "#E5E7EB",
   },
-  areaChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: "#F9FAFB",
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: "#E5E7EB",
-  },
-  areaChipText: {
-    fontSize: 10,
-    fontWeight: "500",
-    color: "#6B7280",
-  },
-  description: {
-    fontSize: 14,
-    color: "#6B7280",
-    lineHeight: 20,
-    marginBottom: 12,
-  },
-  infoGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 16,
-  },
-  infoItem: {
+  actionButton: {
     flex: 1,
-    minWidth: "45%",
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 10,
-  },
-  infoIconContainer: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
-    backgroundColor: "#F9FAFB",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  infoTextContainer: {
-    flex: 1,
-  },
-  infoLabel: {
-    fontSize: 11,
-    color: "#9CA3AF",
-    marginBottom: 2,
-  },
-  infoValue: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#1F2937",
-  },
-  whatsappButton: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#25D366",
+    gap: 8,
     paddingVertical: 12,
     borderRadius: 8,
-    gap: 8,
+  },
+  verMaisButton: {
+    backgroundColor: "#EEF2FF",
+    borderWidth: 1,
+    borderColor: "#6D4AFF",
+  },
+  verMaisText: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: "#6D4AFF",
+  },
+  whatsappButton: {
+    backgroundColor: "#25D366",
   },
   whatsappButtonText: {
     fontSize: 14,
-    fontWeight: "700",
+    fontWeight: "600",
     color: "#FFF",
   },
   emptyContainer: {
-    alignItems: "center",
+    flex: 1,
     justifyContent: "center",
-    paddingVertical: 60,
+    alignItems: "center",
+    paddingBottom: 100,
   },
   emptyText: {
     fontSize: 16,
@@ -1067,83 +709,51 @@ const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
     backgroundColor: "rgba(0, 0, 0, 0.5)",
-    justifyContent: "center",
-    alignItems: "center",
+    justifyContent: "flex-end",
   },
   modalContent: {
     backgroundColor: "#FFF",
-    borderRadius: 16,
-    padding: 20,
-    width: "80%",
-    maxWidth: 300,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    paddingHorizontal: 20,
+    paddingVertical: 20,
+    paddingBottom: 40,
   },
   modalTitle: {
     fontSize: 18,
     fontWeight: "700",
     color: "#1F2937",
-    marginBottom: 8,
-    textAlign: "center",
-  },
-  modalSubtitle: {
-    fontSize: 14,
-    color: "#6B7280",
     marginBottom: 16,
-    textAlign: "center",
   },
-  sortOption: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
+  modalOption: {
     paddingVertical: 12,
     paddingHorizontal: 16,
     borderRadius: 8,
     marginBottom: 8,
+    backgroundColor: "#F9FAFB",
   },
-  sortOptionActive: {
+  modalOptionSelected: {
     backgroundColor: "#EEF2FF",
   },
-  sortOptionText: {
-    fontSize: 16,
+  modalOptionText: {
+    fontSize: 14,
     color: "#6B7280",
   },
-  sortOptionTextActive: {
+  modalOptionTextSelected: {
     color: "#6D4AFF",
     fontWeight: "600",
   },
   closeButton: {
     marginTop: 16,
     paddingVertical: 12,
-    backgroundColor: "#F3F4F6",
+    paddingHorizontal: 16,
+    backgroundColor: "#6D4AFF",
     borderRadius: 8,
     alignItems: "center",
   },
   closeButtonText: {
     fontSize: 14,
     fontWeight: "600",
-    color: "#6B7280",
-  },
-  tipoFiltroContainer: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    backgroundColor: "#FFF",
-    borderBottomWidth: 1,
-    borderBottomColor: "#E5E7EB",
-  },
-  tipoSelectButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    backgroundColor: "#F9FAFB",
-    borderWidth: 1,
-    borderColor: "#E5E7EB",
-    borderRadius: 12,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-  },
-  tipoSelectText: {
-    flex: 1,
-    fontSize: 15,
-    fontWeight: "600",
-    color: "#1F2937",
+    color: "#FFF",
   },
 });

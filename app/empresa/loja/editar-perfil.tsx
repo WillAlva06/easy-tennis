@@ -494,7 +494,8 @@ export default function EditarPerfilLoja() {
         </TouchableOpacity>
 
         <View style={styles.bottomSpacing} />
-      </ScrollView>    </View>
+      </ScrollView>
+    </View>
   );
 }
 
@@ -627,12 +628,12 @@ const styles = StyleSheet.create({
     height: 50,
   },
   saveButton: {
-    backgroundColor: "#10b981",
+    backgroundColor: "#6b2fe3",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     padding: 16,
-    borderRadius: 12,
+    borderRadius: 24,
     marginTop: 8,
     gap: 8,
   },

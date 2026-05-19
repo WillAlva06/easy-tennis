@@ -260,13 +260,6 @@ export default function LojasScreen() {
     setRefreshing(false);
   }
 
-  function openWhatsApp(whatsapp: string | null) {
-    if (!whatsapp) return;
-    const cleaned = whatsapp.replace(/\D/g, "");
-    const url = `https://wa.me/55${cleaned}`;
-    Linking.openURL(url );
-  }
-
   function renderLocationBanner() {
     // Barra removida - distância sempre visível nos cards
     return null;
@@ -347,7 +340,7 @@ export default function LojasScreen() {
             {/* Badge Premium */}
             {item.plan_type === 'premium' && (
               <View style={styles.premiumBadgeCard}>
-                <Ionicons name="star" size={12} color="#FFD700" />
+                <Ionicons name="tennisball" size={12} color="#fff" />
                 <Text style={styles.premiumBadgeCardText}>PREMIUM</Text>
               </View>
             )}
@@ -400,37 +393,18 @@ export default function LojasScreen() {
               )}
             </View>
 
-            {/* Botões de ação */}
-            <View style={styles.actionButtons}>
-              {/* Botão Ver Rota */}
-              {item.latitude && item.longitude && (
-                <TouchableOpacity
-                  style={[styles.actionButton, styles.routeButton]}
-                  onPress={(e) => {
-                    e.stopPropagation();
-                    const url = `https://www.google.com/maps/dir/?api=1&destination=${item.latitude},${item.longitude}`;
-                    Linking.openURL(url);
-                  }}
-                >
-                  <Ionicons name="map" size={18} color="#6D4AFF" />
-                  <Text style={styles.actionButtonText}>Ver rota</Text>
-                </TouchableOpacity>
-              )}
-              
-              {/* Botão WhatsApp - Só Premium */}
-              {item.whatsapp && item.plan_type === 'premium' && (
-                <TouchableOpacity
-                  style={[styles.actionButton, styles.whatsappButton]}
-                  onPress={(e) => {
-                    e.stopPropagation();
-                    openWhatsApp(item.whatsapp);
-                  }}
-                >
-                  <Ionicons name="logo-whatsapp" size={18} color="#25D366" />
-                  <Text style={styles.actionButtonText}>Falar com a loja</Text>
-                </TouchableOpacity>
-              )}
-            </View>
+            {/* Botão Ver Mais */}
+            <TouchableOpacity 
+              style={styles.verMaisButton}
+              activeOpacity={0.7}
+              onPress={() => router.push({
+                pathname: '/lojas/[id]',
+                params: { id: item.id }
+              } as any)}
+            >
+              <Text style={styles.verMaisText}>Ver mais</Text>
+              <Ionicons name="chevron-forward" size={18} color="#6D4AFF" />
+            </TouchableOpacity>
           </View>
         </TouchableOpacity>
       </View>
@@ -782,9 +756,9 @@ const styles = StyleSheet.create({
     elevation: 5,
   },
   premiumBadgeCardText: {
-    color: "#FFD700",
+    color: "#fff",
     fontSize: 11,
-    fontWeight: "bold",
+    fontWeight: "600",
     letterSpacing: 0.5,
   },
   image: {
@@ -851,10 +825,7 @@ const styles = StyleSheet.create({
     gap: 6,
     borderWidth: 1,
   },
-  routeButton: {
-    backgroundColor: "#F5F3FF",
-    borderColor: "#C4B5FD",
-  },
+
   whatsappButton: {
     backgroundColor: "#F0FDF4",
     borderColor: "#86EFAC",
@@ -863,6 +834,25 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "600",
   },
+  verMaisButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    backgroundColor: "#F5F3FF",
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#C4B5FD",
+    marginTop: 8,
+  },
+  verMaisText: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: "#6D4AFF",
+  },
+
   emptyContainer: {
     flex: 1,
     justifyContent: "center",

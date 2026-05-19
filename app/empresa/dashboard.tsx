@@ -182,7 +182,7 @@ export default function EmpresaDashboardScreen() {
 
       {/* Menu Grid */}
       <ScrollView contentContainerStyle={styles.scrollContent}>
-        <Text style={styles.sectionTitle}>Menu Easy Tennis</Text>
+        <Text style={styles.sectionTitle}>Menu +Tennis</Text>
         <Text style={styles.sectionSubtitle}>Escolha uma categoria</Text>
 
         <View style={styles.grid}>

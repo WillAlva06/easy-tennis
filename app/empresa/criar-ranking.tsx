@@ -1,12 +1,10 @@
 // app/empresa/criar-ranking.tsx
 import { Ionicons } from "@expo/vector-icons";
-import { Picker } from "@react-native-picker/picker";
 import { useRouter } from "expo-router";
 import { useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  Modal,
   ScrollView,
   StyleSheet,
   Switch,
@@ -18,132 +16,9 @@ import {
 import AppHeader from "../../components/AppHeader";
 import { supabase } from "../../lib/supabase";
 
-const CATEGORIAS = [
-  { id: "grand_slam", label: "Grand Slam", nivel: "Avançado" },
-  { id: "master_1000", label: "Master 1000", nivel: "Intermediário A" },
-  { id: "atp_500", label: "ATP 500", nivel: "Intermediário B" },
-  { id: "atp_250", label: "ATP 250", nivel: "Intermediário C" },
-  { id: "challenger", label: "Challenger", nivel: "Básico" },
-  { id: "qualifying", label: "Qualifying", nivel: "Iniciante" },
-];
-
-const FORMATOS = [
-  {
-    id: "atp",
-    label: "ATP Style",
-    descricao: "Sistema de pontos por vitória/derrota",
-    icon: "trophy",
-    explicacao: `**Como funciona:**
-
-• Pontos fixos por vitória (ex: 100 pts)
-• Pode limitar quantos jogos contam por mês
-• Ranking único ou com categorias
-
-**Ideal para:** Rankings simples e diretos
-
-**Exemplo:**
-- João ganha 3 jogos: 300 pts
-- Maria ganha 5 jogos: 500 pts
-- Maria lidera o ranking!`,
-  },
-  {
-    id: "maui",
-    label: "Maui",
-    descricao: "6 categorias com promoção/rebaixamento",
-    icon: "podium",
-    explicacao: `**Como funciona:**
-
-• 6 categorias (Grand Slam, Master 1000, ATP 500, ATP 250, Challenger, Qualifying)
-• Pontos por vitória variam por categoria
-• Promoção/rebaixamento mensal
-• Saldo de games conta como desempate
-
-**Ideal para:** Clubes com muitos jogadores de níveis diferentes
-
-**Exemplo:**
-- Top 2 de cada categoria sobem
-- Bottom 2 de cada categoria descem
-- Sistema dinâmico e competitivo!`,
-  },
-  {
-    id: "avancado",
-    label: "Avançado",
-    descricao: "Pontos variáveis e bônus personalizáveis",
-    icon: "star",
-    explicacao: `**Como funciona:**
-
-• Pontos variáveis por vitória
-• Bônus por placar elástico (6-0, 6-1)
-• Bônus por sequências de vitórias
-• Penalidade por inatividade (opcional)
-
-**Ideal para:** Quem quer um sistema mais complexo e motivador
-
-**Exemplo:**
-- Vitória normal: 10 pts
-- Vitória 6-0 6-0: +5 pts bônus
-- 3 vitórias seguidas: +3 pts bônus`,
-  },
-  {
-    id: "elo",
-    label: "ELO Rating",
-    descricao: "Sistema de rating dinâmico",
-    icon: "analytics",
-    explicacao: `**Como funciona:**
-
-• Cada jogador tem um "rating" (ex: 1500)
-• Ganhar de alguém melhor = MUITOS pontos
-• Ganhar de alguém pior = POUCOS pontos
-• Ranking único, sem categorias fixas
-• ELO específico do ranking (isolado do app)
-
-**Ideal para:** Sistema justo que valoriza vitórias difíceis
-
-**Exemplo:**
-- João (1800) vs Pedro (1500)
-- Se Pedro ganhar: +32 pts
-- Se João ganhar: +8 pts`,
-  },
-];
-
-const PERIODOS = [
-  { id: "mensal", label: "Mensal" },
-  { id: "trimestral", label: "Trimestral" },
-  { id: "semestral", label: "Semestral" },
-  { id: "anual", label: "Anual" },
-  { id: "permanente", label: "Permanente" },
-];
-
-const TIPOS_ESTRUTURA = [
-  { id: "unico", label: "Ranking Único", descricao: "Todos competem no mesmo ranking" },
-  { id: "por_categoria", label: "Rankings por Categoria", descricao: "Cada categoria tem seu próprio ranking" },
-];
-
-const TIPOS_CONFRONTO = [
-  { id: "livres", label: "Livres", descricao: "Qualquer jogador pode jogar contra qualquer jogador" },
-  { id: "por_categoria", label: "Por Categoria", descricao: "Só pode jogar contra jogadores da mesma categoria" },
-  { id: "por_faixa", label: "Por Faixa de Rating", descricao: "Grupos baseados no rating (apenas para ELO)" },
-];
-
 const TIPOS_ACESSO = [
-  {
-    id: "aberto",
-    label: "Aberto",
-    descricao: "Qualquer jogador pode se inscrever",
-    icon: "earth",
-  },
-  {
-    id: "privado",
-    label: "Privado",
-    descricao: "Apenas jogadores convidados",
-    icon: "lock-closed",
-  },
-  {
-    id: "por_convite",
-    label: "Por Convite",
-    descricao: "Inscrições precisam de aprovação",
-    icon: "hand-left",
-  },
+  { id: "aberto", label: "Aberto", descricao: "Qualquer jogador pode se inscrever no ranking", icon: "earth-outline" },
+  { id: "privado", label: "Privado", descricao: "Apenas jogadores autorizados pelo organizador", icon: "lock-closed-outline" },
 ];
 
 export default function CriarRankingScreen() {
@@ -151,75 +26,39 @@ export default function CriarRankingScreen() {
   const [loading, setLoading] = useState(false);
   const [etapa, setEtapa] = useState(1); // 1: Básico, 2: Configurações, 3: Acesso
 
-  // Modal de explicação
-  const [showExplicacaoModal, setShowExplicacaoModal] = useState(false);
-  const [formatoExplicacao, setFormatoExplicacao] = useState<any>(null);
-
-  // Etapa 1: Informações Básicas
+  // Etapa 1
   const [nome, setNome] = useState("");
   const [descricao, setDescricao] = useState("");
-  const [formato, setFormato] = useState("atp");
-  const [periodo, setPeriodo] = useState("mensal");
+  const [formato, setFormato] = useState<"simples" | "atp">("simples");
 
-  // Etapa 2: Configurações
-  const [categorias, setCategorias] = useState<string[]>([]);
-  const [maximoJogadores, setMaximoJogadores] = useState("");
-  const [maxJogosMesJogador, setMaxJogosMesJogador] = useState("");
-  const [tipoPartida, setTipoPartida] = useState("ambos");
-  
-  // NOVOS: Estrutura e Tipo de Confronto
-  const [estruturaRanking, setEstruturaRanking] = useState("unico");
-  const [tipoConfronto, setTipoConfronto] = useState("livres");
-  const [maxJogosPeriodo, setMaxJogosPeriodo] = useState("10");
-  const [maxConfrontosRepetidos, setMaxConfrontosRepetidos] = useState("2");
-  const [tamanhoGruposElo, setTamanhoGruposElo] = useState("4");
-
-  // Etapa 3: Controle de Acesso
+  // Etapa 3
   const [tipoAcesso, setTipoAcesso] = useState("aberto");
   const [regras, setRegras] = useState("");
 
-  // Configurações específicas por formato
-  const [configATP, setConfigATP] = useState({
-    pontos_vitoria: "100",
-    pontos_derrota_forfeito: "0",
-    limite_jogos_mes: "0", // 0 = sem limite
-  });
+  // ── Configurações SIMPLES ──────────────────────────────────────────────────
+  const [simplesMaxAtletas, setSimplesMaxAtletas] = useState("");
+  const [simplesModoSorteio, setSimplesModoSorteio] = useState<"livre" | "sorteio">("livre");
+  const [simplesLimiteJogosMes, setSimplesLimiteJogosMes] = useState("3");
+  const [simplesModoPontos, setSimplesModoPontos] = useState<"fixo" | "elastico">("fixo");
+  const [simplesPerdedorGames, setSimplesPerdedorGames] = useState(false);
+  const [simplesPontosFixo, setSimplesPontosFixo] = useState("10");
+  const [simplesPontosDominante, setSimplesPontosDominante] = useState("10"); // 6-0, 6-1, 6-2
+  const [simplesPontosNormal, setSimplesPontosNormal] = useState("8");       // 6-3 pra cima
 
-  const [configMaui, setConfigMaui] = useState({
-    max_jogos_mes: "6",
-  });
+  // ── Configurações ATP ──────────────────────────────────────────────────────
+  const ATP_CATEGORIAS = [
+    "Grand Slam", "Master 1000", "ATP 500", "ATP 250", "Challenger", "Qualifying"
+  ];
+  const [atpTamanhoBloco, setAtpTamanhoBloco] = useState<4 | 8>(8);
+  const [atpModoBloco8, setAtpModoBloco8] = useState<"sorteio" | "livre">("sorteio");
+  const [atpLimiteJogosMes, setAtpLimiteJogosMes] = useState("3");
+  const [atpModoPontos, setAtpModoPontos] = useState<"fixo" | "elastico">("fixo");
+  const [atpPerdedorGames, setAtpPerdedorGames] = useState(false);
+  const [atpPontosFixo, setAtpPontosFixo] = useState("10");
+  const [atpPontosDominante, setAtpPontosDominante] = useState("10");
+  const [atpPontosNormal, setAtpPontosNormal] = useState("8");
 
-  const [configAvancado, setConfigAvancado] = useState({
-    pontos_vitoria_base: "10",
-    bonus_placar_elastico: "5", // 6-0 ou 6-1
-    bonus_sequencia_3: "3", // 3 vitórias seguidas
-    bonus_sequencia_5: "5", // 5 vitórias seguidas
-    penalidade_inatividade: "true",
-    dias_inatividade: "30",
-    percentual_penalidade: "10", // % de perda por mês
-  });
-
-  const [configElo, setConfigElo] = useState({
-    valor_inicial_baseado_perfil: "true", // true = baseado na categoria do perfil
-    valor_inicial_padrao: "1500",
-    fator_k: "32",
-    periodo_calibracao: "10", // primeiros 10 jogos
-    fator_k_calibracao: "40", // K maior durante calibração
-  });
-
-  function toggleCategoria(id: string) {
-    if (categorias.includes(id)) {
-      setCategorias(categorias.filter((c) => c !== id));
-    } else {
-      setCategorias([...categorias, id]);
-    }
-  }
-
-  function abrirExplicacao(fmt: any) {
-    setFormatoExplicacao(fmt);
-    setShowExplicacaoModal(true);
-  }
-
+  // ── Validações ─────────────────────────────────────────────────────────────
   function validarEtapa1(): boolean {
     if (!nome.trim()) {
       Alert.alert("Erro", "Digite o nome do ranking");
@@ -229,616 +68,495 @@ export default function CriarRankingScreen() {
   }
 
   function validarEtapa2(): boolean {
-    // Maui sempre tem 6 categorias fixas
-    if (formato === "maui") {
-      return true;
+    if (formato === "simples") {
+      if (!simplesMaxAtletas || parseInt(simplesMaxAtletas) < 2) {
+        Alert.alert("Erro", "Defina um limite de atletas válido (mínimo 2)");
+        return false;
+      }
     }
-    
-    // ELO não precisa de categorias
-    if (formato === "elo") {
-      return true;
-    }
-    
-    // Outros formatos precisam de pelo menos uma categoria
-    if (categorias.length === 0) {
-      Alert.alert("Erro", "Selecione pelo menos uma categoria");
-      return false;
-    }
-    
     return true;
   }
 
+  // ── Salvar ─────────────────────────────────────────────────────────────────
   async function handleCriarRanking() {
     if (!validarEtapa2()) return;
-
     setLoading(true);
 
     try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-
+      const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error("Usuário não autenticado");
 
-      // Preparar configurações por formato
-      let config_atp = null;
-      let config_maui = null;
-      let config_avancado = null;
-      let config_elo = null;
+      let config: any = {};
 
-      switch (formato) {
-        case "atp":
-          config_atp = {
-            pontos_vitoria: parseInt(configATP.pontos_vitoria),
-            pontos_derrota_forfeito: parseInt(configATP.pontos_derrota_forfeito),
-            limite_jogos_mes: parseInt(configATP.limite_jogos_mes),
-          };
-          break;
-
-        case "maui":
-          config_maui = {
-            max_jogos_mes: parseInt(configMaui.max_jogos_mes),
-            categorias_maui: {
-              "Grand Slam": { pontos_vitoria: 150, pontos_derrota: 0 },
-              "Master 1000": { pontos_vitoria: 120, pontos_derrota: 0 },
-              "ATP 500": { pontos_vitoria: 100, pontos_derrota: 0 },
-              "ATP 250": { pontos_vitoria: 80, pontos_derrota: 0 },
-              Challenger: { pontos_vitoria: 60, pontos_derrota: 0 },
-              Qualifying: { pontos_vitoria: 40, pontos_derrota: 0 },
-            },
-          };
-          break;
-
-        case "avancado":
-          config_avancado = {
-            pontos_vitoria_base: parseInt(configAvancado.pontos_vitoria_base),
-            bonus_placar_elastico: parseInt(configAvancado.bonus_placar_elastico),
-            bonus_sequencia_3: parseInt(configAvancado.bonus_sequencia_3),
-            bonus_sequencia_5: parseInt(configAvancado.bonus_sequencia_5),
-            penalidade_inatividade: configAvancado.penalidade_inatividade === "true",
-            dias_inatividade: parseInt(configAvancado.dias_inatividade),
-            percentual_penalidade: parseInt(configAvancado.percentual_penalidade),
-          };
-          break;
-
-        case "elo":
-          config_elo = {
-            valor_inicial_baseado_perfil: configElo.valor_inicial_baseado_perfil === "true",
-            valor_inicial_padrao: parseInt(configElo.valor_inicial_padrao),
-            fator_k: parseInt(configElo.fator_k),
-            periodo_calibracao: parseInt(configElo.periodo_calibracao),
-            fator_k_calibracao: parseInt(configElo.fator_k_calibracao),
-            // Mapeamento de rating inicial por categoria
-            rating_por_categoria: {
-              grand_slam: 1800,
-              master_1000: 1600,
-              atp_500: 1400,
-              atp_250: 1200,
-              challenger: 1000,
-              qualifying: 800,
-            },
-          };
-          break;
+      if (formato === "simples") {
+        config = {
+          formato: "simples",
+          max_atletas: parseInt(simplesMaxAtletas) || 0,
+          modo_sorteio: simplesModoSorteio,
+          limite_jogos_mes: parseInt(simplesLimiteJogosMes) || 3,
+          modo_pontos: simplesModoPontos,
+          pontos_vitoria: simplesModoPontos === "fixo"
+            ? parseInt(simplesPontosFixo) || 10
+            : null,
+          pontos_vitoria_dominante: simplesModoPontos === "elastico"
+            ? parseInt(simplesPontosDominante) || 10
+            : null,
+          pontos_vitoria_normal: simplesModoPontos === "elastico"
+            ? parseInt(simplesPontosNormal) || 8
+            : null,
+          perdedor_pontua_games: simplesPerdedorGames,
+        };
+      } else {
+          config = {
+          formato: "atp",
+          categorias: ATP_CATEGORIAS.map(nome => ({ nome, maxAtletas: 8 })),
+          tamanho_bloco: atpTamanhoBloco,
+          modo_bloco8: atpTamanhoBloco === 8 ? atpModoBloco8 : null,
+          limite_jogos_mes: 3,
+          modo_pontos: atpModoPontos,
+          pontos_vitoria: atpModoPontos === "fixo"
+            ? parseInt(atpPontosFixo) || 10
+            : null,
+          pontos_vitoria_dominante: atpModoPontos === "elastico"
+            ? parseInt(atpPontosDominante) || 10
+            : null,
+          pontos_vitoria_normal: atpModoPontos === "elastico"
+            ? parseInt(atpPontosNormal) || 8
+            : null,
+          perdedor_pontua_games: atpPerdedorGames,
+        };
       }
 
-      // Criar ranking
       const { error } = await supabase.from("rankings").insert({
-        profile_id: user.id,
         nome: nome.trim(),
-        descricao: descricao.trim() || null,
+        descricao: descricao.trim(),
         formato,
-        periodo,
-        categorias: formato === "maui" ? ["grand_slam", "master_1000", "atp_500", "atp_250", "challenger", "qualifying"] : (formato === "elo" ? [] : categorias),
-        maximo_jogadores: parseInt(maximoJogadores || "0"),
-        max_jogos_mes_jogador: parseInt(maxJogosMesJogador || "0"),
-        tipo_partida: tipoPartida,
         tipo_acesso: tipoAcesso,
-        regras: regras.trim() || null,
-        status: "ativo",
-        // NOVOS CAMPOS
-        estrutura_ranking: formato === "maui" ? "por_categoria" : (formato === "elo" ? "unico" : estruturaRanking),
-        tipo_confronto: formato === "maui" ? "por_categoria" : tipoConfronto,
-        max_jogos_periodo: parseInt(maxJogosPeriodo),
-        max_confrontos_repetidos: parseInt(maxConfrontosRepetidos),
-        tamanho_grupos_elo: formato === "elo" && tipoConfronto === "por_faixa" ? parseInt(tamanhoGruposElo) : null,
-        config_atp,
-        config_maui,
-        config_avancado,
-        config_elo,
+        regras: regras.trim(),
+        config,
+        criado_por: user.id,
+        ativo: true,
       });
 
       if (error) throw error;
 
-      Alert.alert("Sucesso!", "Ranking criado com sucesso!", [
-        {
-          text: "OK",
-          onPress: () => router.back(),
-        },
+      Alert.alert("Sucesso", "Ranking criado com sucesso!", [
+        { text: "OK", onPress: () => router.back() },
       ]);
-    } catch (error: any) {
-      Alert.alert("Erro", error.message || "Não foi possível criar o ranking");
+    } catch (err: any) {
+      Alert.alert("Erro", err.message || "Não foi possível criar o ranking");
     } finally {
       setLoading(false);
     }
   }
 
+  // ── Render helpers ─────────────────────────────────────────────────────────
   function renderEtapa1() {
     return (
-      <View>
-        {/* Nome */}
-        <View style={styles.inputGroup}>
-          <Text style={styles.label}>
-            Nome do Ranking <Text style={styles.required}>*</Text>
-          </Text>
-          <TextInput
-            style={styles.input}
-            value={nome}
-            onChangeText={setNome}
-            placeholder="Ex: Ranking Mensal do Condomínio"
-            placeholderTextColor="#9CA3AF"
-          />
-        </View>
+      <View style={styles.etapaContainer}>
+        <Text style={styles.etapaTitulo}>Informações Básicas</Text>
 
-        {/* Descrição */}
-        <View style={styles.inputGroup}>
-          <Text style={styles.label}>Descrição</Text>
-          <TextInput
-            style={[styles.input, styles.textArea]}
-            value={descricao}
-            onChangeText={setDescricao}
-            placeholder="Descreva o ranking..."
-            placeholderTextColor="#9CA3AF"
-            multiline
-            numberOfLines={3}
-          />
-        </View>
+        <Text style={styles.label}>Nome do Ranking <Text style={styles.required}>*</Text></Text>
+        <TextInput
+          style={styles.input}
+          placeholder="Ex: Ranking Clube Maui"
+          value={nome}
+          onChangeText={setNome}
+        />
 
-        {/* Formato */}
-        <View style={styles.inputGroup}>
-          <Text style={styles.label}>
-            Formato <Text style={styles.required}>*</Text>
-          </Text>
-          <View style={styles.formatoGrid}>
-            {FORMATOS.map((fmt) => (
-              <View key={fmt.id} style={{ width: "48%" }}>
-                <TouchableOpacity
-                  style={[styles.formatoCard, formato === fmt.id && styles.formatoCardActive]}
-                  onPress={() => setFormato(fmt.id)}
-                >
-                  <Ionicons
-                    name={fmt.icon as any}
-                    size={28}
-                    color={formato === fmt.id ? "#FFF" : "#7D3CFF"}
-                  />
-                  <Text style={[styles.formatoLabel, formato === fmt.id && styles.formatoLabelActive]}>
-                    {fmt.label}
-                  </Text>
-                  <Text style={[styles.formatoDesc, formato === fmt.id && styles.formatoDescActive]}>
-                    {fmt.descricao}
-                  </Text>
-                </TouchableOpacity>
-                
-                {/* Botão "Como Funciona?" */}
-                <TouchableOpacity
-                  style={styles.infoButton}
-                  onPress={() => abrirExplicacao(fmt)}
-                >
-                  <Ionicons name="information-circle-outline" size={16} color="#7D3CFF" />
-                  <Text style={styles.infoButtonText}>Como funciona?</Text>
-                </TouchableOpacity>
-              </View>
-            ))}
-          </View>
-        </View>
+        <Text style={styles.label}>Descrição</Text>
+        <TextInput
+          style={[styles.input, { height: 80, textAlignVertical: "top" }]}
+          placeholder="Descreva brevemente o ranking..."
+          value={descricao}
+          onChangeText={setDescricao}
+          multiline
+        />
 
-        {/* Período */}
-        <View style={styles.inputGroup}>
-          <Text style={styles.label}>
-            Período <Text style={styles.required}>*</Text>
-          </Text>
-          <View style={styles.periodoButtons}>
-            {PERIODOS.map((per) => (
-              <TouchableOpacity
-                key={per.id}
-                style={[styles.periodoButton, periodo === per.id && styles.periodoButtonActive]}
-                onPress={() => setPeriodo(per.id)}
-              >
-                <Text style={[styles.periodoButtonText, periodo === per.id && styles.periodoButtonTextActive]}>
-                  {per.label}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
+        <Text style={styles.label}>Formato <Text style={styles.required}>*</Text></Text>
 
+        {/* Card Simples */}
         <TouchableOpacity
-          style={styles.nextButton}
-          onPress={() => {
-            if (validarEtapa1()) setEtapa(2);
-          }}
+          style={[styles.formatoCard, formato === "simples" && styles.formatoCardAtivo]}
+          onPress={() => setFormato("simples")}
         >
-          <Text style={styles.nextButtonText}>Próximo</Text>
-          <Ionicons name="arrow-forward" size={20} color="#FFF" />
+          <View style={styles.formatoHeader}>
+            <Ionicons
+              name={formato === "simples" ? "radio-button-on" : "radio-button-off"}
+              size={22}
+              color={formato === "simples" ? "#7D3CFF" : "#9CA3AF"}
+            />
+            <View style={{ marginLeft: 10, flex: 1 }}>
+              <Text style={[styles.formatoNome, formato === "simples" && styles.formatoNomeAtivo]}>
+                Simples
+              </Text>
+              <Text style={styles.formatoDesc}>
+                Ranking livre sem categorias. Todos os atletas competem no mesmo ranking.
+              </Text>
+            </View>
+          </View>
+          {formato === "simples" && (
+            <View style={styles.formatoDetalhe}>
+              <Text style={styles.formatoDetalheItem}>✓ Sem divisão por categorias</Text>
+              <Text style={styles.formatoDetalheItem}>✓ Pontuação acumulada por vitórias</Text>
+              <Text style={styles.formatoDetalheItem}>✓ Reorganização mensal por pontos</Text>
+            </View>
+          )}
+        </TouchableOpacity>
+
+        {/* Card ATP */}
+        <TouchableOpacity
+          style={[styles.formatoCard, formato === "atp" && styles.formatoCardAtivo]}
+          onPress={() => setFormato("atp")}
+        >
+          <View style={styles.formatoHeader}>
+            <Ionicons
+              name={formato === "atp" ? "radio-button-on" : "radio-button-off"}
+              size={22}
+              color={formato === "atp" ? "#7D3CFF" : "#9CA3AF"}
+            />
+            <View style={{ marginLeft: 10, flex: 1 }}>
+              <Text style={[styles.formatoNome, formato === "atp" && styles.formatoNomeAtivo]}>
+                ATP
+              </Text>
+              <Text style={styles.formatoDesc}>
+                Ranking por categorias com blocos de atletas. Promoção e rebaixamento automáticos ao final de cada mês.
+              </Text>
+            </View>
+          </View>
+          {formato === "atp" && (
+            <View style={styles.formatoDetalhe}>
+              <Text style={styles.formatoDetalheItem}>✓ Categorias com blocos de 4 ou 8 atletas</Text>
+              <Text style={styles.formatoDetalheItem}>✓ Promoção/rebaixamento mensal automático</Text>
+              <Text style={styles.formatoDetalheItem}>✓ Sorteio de confrontos ou jogos livres</Text>
+            </View>
+          )}
         </TouchableOpacity>
       </View>
     );
   }
 
-  function renderEtapa2() {
-    // Maui tem configuração fixa
-    const isMaui = formato === "maui";
-    const isElo = formato === "elo";
-    
+  function renderPontuacao(
+    modoPontos: "fixo" | "elastico",
+    setModoPontos: (v: "fixo" | "elastico") => void,
+    pontosFixo: string,
+    setPontosFixo: (v: string) => void,
+    pontosDominante: string,
+    setPontosDominante: (v: string) => void,
+    pontosNormal: string,
+    setPontosNormal: (v: string) => void,
+    perdedorGames: boolean,
+    setPerdedorGames: (v: boolean) => void
+  ) {
     return (
-      <View>
-        {/* NOVO: Estrutura do Ranking (exceto Maui e ELO) */}
-        {!isMaui && !isElo && (
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>
-              Estrutura do Ranking <Text style={styles.required}>*</Text>
+      <View style={styles.configCard}>
+        <Text style={styles.configTitulo}>Pontuação por Vitória</Text>
+
+        <View style={styles.segmentRow}>
+          <TouchableOpacity
+            style={[styles.segBtn, modoPontos === "fixo" && styles.segBtnAtivo]}
+            onPress={() => setModoPontos("fixo")}
+          >
+            <Text style={[styles.segBtnText, modoPontos === "fixo" && styles.segBtnTextAtivo]}>
+              Fixo
             </Text>
-            <Text style={styles.hint}>Como os jogadores serão organizados</Text>
-            {TIPOS_ESTRUTURA.map((est) => (
-              <TouchableOpacity
-                key={est.id}
-                style={[styles.optionCard, estruturaRanking === est.id && styles.optionCardActive]}
-                onPress={() => setEstruturaRanking(est.id)}
-              >
-                <View style={styles.optionHeader}>
-                  <Ionicons
-                    name={estruturaRanking === est.id ? "radio-button-on" : "radio-button-off"}
-                    size={24}
-                    color={estruturaRanking === est.id ? "#7D3CFF" : "#9CA3AF"}
-                  />
-                  <Text style={[styles.optionLabel, estruturaRanking === est.id && styles.optionLabelActive]}>
-                    {est.label}
-                  </Text>
-                </View>
-                <Text style={styles.optionDesc}>{est.descricao}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        )}
-
-        {/* NOVO: Tipo de Confronto (exceto Maui) */}
-        {!isMaui && (
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>
-              Tipo de Confronto <Text style={styles.required}>*</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.segBtn, modoPontos === "elastico" && styles.segBtnAtivo]}
+            onPress={() => setModoPontos("elastico")}
+          >
+            <Text style={[styles.segBtnText, modoPontos === "elastico" && styles.segBtnTextAtivo]}>
+              Elástico
             </Text>
-            <Text style={styles.hint}>Quem pode jogar contra quem</Text>
-            {TIPOS_CONFRONTO.filter(tc => !isElo || tc.id !== "por_categoria").map((tc) => (
-              <TouchableOpacity
-                key={tc.id}
-                style={[styles.optionCard, tipoConfronto === tc.id && styles.optionCardActive]}
-                onPress={() => setTipoConfronto(tc.id)}
-                disabled={tc.id === "por_faixa" && !isElo}
-              >
-                <View style={styles.optionHeader}>
-                  <Ionicons
-                    name={tipoConfronto === tc.id ? "radio-button-on" : "radio-button-off"}
-                    size={24}
-                    color={tipoConfronto === tc.id ? "#7D3CFF" : "#9CA3AF"}
-                  />
-                  <Text style={[styles.optionLabel, tipoConfronto === tc.id && styles.optionLabelActive]}>
-                    {tc.label}
-                  </Text>
-                </View>
-                <Text style={styles.optionDesc}>{tc.descricao}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        )}
+          </TouchableOpacity>
+        </View>
 
-        {/* NOVO: Regras de Confronto */}
-        {!isMaui && (
-          <View style={styles.configCard}>
-            <Text style={styles.configTitle}>⚙️ Regras de Confronto</Text>
-            
-            <View style={styles.configRow}>
-              <Text style={styles.configLabel}>Máx. jogos por jogador/período</Text>
-              <TextInput
-                style={styles.configInput}
-                value={maxJogosPeriodo}
-                onChangeText={setMaxJogosPeriodo}
-                keyboardType="number-pad"
-              />
-            </View>
-            <Text style={styles.configHint}>Limite de jogos que cada jogador pode fazer no período</Text>
-
-            <View style={styles.configRow}>
-              <Text style={styles.configLabel}>Máx. confrontos repetidos</Text>
-              <TextInput
-                style={styles.configInput}
-                value={maxConfrontosRepetidos}
-                onChangeText={setMaxConfrontosRepetidos}
-                keyboardType="number-pad"
-              />
-            </View>
-            <Text style={styles.configHint}>Quantas vezes pode jogar contra o mesmo adversário</Text>
-
-            {/* Tamanho dos grupos ELO */}
-            {isElo && tipoConfronto === "por_faixa" && (
-              <>
-                <View style={styles.configRow}>
-                  <Text style={styles.configLabel}>Tamanho dos grupos</Text>
-                  <View style={styles.segmentedControl}>
-                    <TouchableOpacity
-                      style={[styles.segmentButton, tamanhoGruposElo === "4" && styles.segmentButtonActive]}
-                      onPress={() => setTamanhoGruposElo("4")}
-                    >
-                      <Text style={[styles.segmentText, tamanhoGruposElo === "4" && styles.segmentTextActive]}>
-                        4
-                      </Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[styles.segmentButton, tamanhoGruposElo === "8" && styles.segmentButtonActive]}
-                      onPress={() => setTamanhoGruposElo("8")}
-                    >
-                      <Text style={[styles.segmentText, tamanhoGruposElo === "8" && styles.segmentTextActive]}>
-                        8
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-                <Text style={styles.configHint}>Jogadores são agrupados por faixa de rating</Text>
-              </>
-            )}
-          </View>
-        )}
-
-        {/* Categorias (exceto para ELO e Maui) */}
-        {!isElo && !isMaui && (
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>
-              Categorias <Text style={styles.required}>*</Text>
+        {modoPontos === "fixo" ? (
+          <>
+            <Text style={styles.configHint}>
+              Qualquer vitória vale o mesmo número de pontos, independente do placar.
             </Text>
-            <Text style={styles.hint}>Selecione as categorias permitidas neste ranking</Text>
-            <View style={styles.categoriasGrid}>
-              {CATEGORIAS.map((cat) => (
-                <TouchableOpacity
-                  key={cat.id}
-                  style={[styles.categoriaChip, categorias.includes(cat.id) && styles.categoriaChipActive]}
-                  onPress={() => toggleCategoria(cat.id)}
-                >
-                  <Ionicons
-                    name={categorias.includes(cat.id) ? "checkmark-circle" : "ellipse-outline"}
-                    size={18}
-                    color={categorias.includes(cat.id) ? "#FFF" : "#7D3CFF"}
-                  />
-                  <View>
-                    <Text style={[styles.categoriaChipText, categorias.includes(cat.id) && styles.categoriaChipTextActive]}>
-                      {cat.label}
-                    </Text>
-                    <Text style={[styles.categoriaChipNivel, categorias.includes(cat.id) && styles.categoriaChipNivelActive]}>
-                      {cat.nivel}
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
-        )}
-
-        {/* Mensagem informativa para Maui */}
-        {isMaui && (
-          <View style={styles.infoBox}>
-            <Ionicons name="information-circle" size={24} color="#7D3CFF" />
-            <Text style={styles.infoBoxText}>
-              O formato Maui utiliza automaticamente as 6 categorias padrão (Grand Slam, Master 1000, ATP 500, ATP 250, Challenger, Qualifying) com 8 jogadores por categoria.
-            </Text>
-          </View>
-        )}
-
-        {/* Mensagem informativa para ELO */}
-        {isElo && (
-          <View style={styles.infoBox}>
-            <Ionicons name="information-circle" size={24} color="#7D3CFF" />
-            <Text style={styles.infoBoxText}>
-              O ELO Rating utiliza um ranking único onde todos competem juntos. As faixas de rating são automáticas baseadas na pontuação de cada jogador.
-            </Text>
-          </View>
-        )}
-
-        {/* Configurações específicas por formato */}
-        {formato === "atp" && (
-          <View style={styles.configCard}>
-            <Text style={styles.configTitle}>⚙️ Configurações ATP Style</Text>
-            
             <View style={styles.configRow}>
               <Text style={styles.configLabel}>Pontos por vitória</Text>
               <TextInput
                 style={styles.configInput}
-                value={configATP.pontos_vitoria}
-                onChangeText={(val) => setConfigATP({ ...configATP, pontos_vitoria: val })}
+                value={pontosFixo}
+                onChangeText={setPontosFixo}
                 keyboardType="number-pad"
+                placeholder="Ex: 10"
               />
             </View>
-
+          </>
+        ) : (
+          <>
+            <Text style={styles.configHint}>
+              Vitória dominante (6-0, 6-1 ou 6-2) vale mais pontos do que uma vitória normal (6-3 ou mais).
+            </Text>
             <View style={styles.configRow}>
-              <Text style={styles.configLabel}>Limite de jogos/mês</Text>
+              <Text style={styles.configLabel}>Vitória dominante (6-0, 6-1, 6-2)</Text>
               <TextInput
                 style={styles.configInput}
-                value={configATP.limite_jogos_mes}
-                onChangeText={(val) => setConfigATP({ ...configATP, limite_jogos_mes: val })}
+                value={pontosDominante}
+                onChangeText={setPontosDominante}
                 keyboardType="number-pad"
-                placeholder="0"
+                placeholder="Ex: 10"
               />
             </View>
-            <Text style={styles.configHint}>0 = sem limite (todos os jogos contam)</Text>
-          </View>
+            <View style={styles.configRow}>
+              <Text style={styles.configLabel}>Vitória normal (6-3 ou mais)</Text>
+              <TextInput
+                style={styles.configInput}
+                value={pontosNormal}
+                onChangeText={setPontosNormal}
+                keyboardType="number-pad"
+                placeholder="Ex: 8"
+              />
+            </View>
+          </>
         )}
 
-        {formato === "maui" && (
-          <View style={styles.configCard}>
-            <Text style={styles.configTitle}>⚙️ Configurações Maui</Text>
-            
-            <View style={styles.configRow}>
-              <Text style={styles.configLabel}>Máx. jogos por mês</Text>
-              <TextInput
-                style={styles.configInput}
-                value={configMaui.max_jogos_mes}
-                onChangeText={(val) => setConfigMaui({ ...configMaui, max_jogos_mes: val })}
-                keyboardType="number-pad"
-              />
-            </View>
-            <Text style={styles.configHint}>Cada jogador pode fazer até este número de jogos por mês</Text>
+        <View style={[styles.configRow, { marginTop: 12 }]}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.configLabel}>Perdedor pontua games feitos</Text>
+            <Text style={styles.configHint}>
+              O perdedor ganha pontos equivalentes aos games que fez. Ex: perdeu 4-6, ganha 4 pts.
+            </Text>
           </View>
-        )}
+          <Switch
+            value={perdedorGames}
+            onValueChange={setPerdedorGames}
+            trackColor={{ false: "#e5e7eb", true: "#7C3AED" }}
+            thumbColor={perdedorGames ? "#fff" : "#9ca3af"}
+          />
+        </View>
+      </View>
+    );
+  }
 
-        {formato === "avancado" && (
+  function renderEtapa2() {
+    if (formato === "simples") {
+      return (
+        <View style={styles.etapaContainer}>
+          <Text style={styles.etapaTitulo}>Configurações — Simples</Text>
+
+          {/* Limite de atletas */}
           <View style={styles.configCard}>
-            <Text style={styles.configTitle}>⚙️ Configurações Avançado</Text>
-            
+            <Text style={styles.configTitulo}>Atletas</Text>
             <View style={styles.configRow}>
-              <Text style={styles.configLabel}>Pontos base por vitória</Text>
+              <Text style={styles.configLabel}>Limite de atletas</Text>
               <TextInput
                 style={styles.configInput}
-                value={configAvancado.pontos_vitoria_base}
-                onChangeText={(val) => setConfigAvancado({ ...configAvancado, pontos_vitoria_base: val })}
+                value={simplesMaxAtletas}
+                onChangeText={setSimplesMaxAtletas}
                 keyboardType="number-pad"
+                placeholder="Ex: 32"
               />
             </View>
-
-            <View style={styles.configRow}>
-              <Text style={styles.configLabel}>Bônus placar elástico</Text>
-              <TextInput
-                style={styles.configInput}
-                value={configAvancado.bonus_placar_elastico}
-                onChangeText={(val) => setConfigAvancado({ ...configAvancado, bonus_placar_elastico: val })}
-                keyboardType="number-pad"
-              />
-            </View>
-            <Text style={styles.configHint}>Bônus por vitória 6-0 ou 6-1</Text>
-
-            <View style={styles.configRow}>
-              <Text style={styles.configLabel}>Bônus 3 vitórias seguidas</Text>
-              <TextInput
-                style={styles.configInput}
-                value={configAvancado.bonus_sequencia_3}
-                onChangeText={(val) => setConfigAvancado({ ...configAvancado, bonus_sequencia_3: val })}
-                keyboardType="number-pad"
-              />
-            </View>
-
-            <View style={styles.configRow}>
-              <Text style={styles.configLabel}>Bônus 5 vitórias seguidas</Text>
-              <TextInput
-                style={styles.configInput}
-                value={configAvancado.bonus_sequencia_5}
-                onChangeText={(val) => setConfigAvancado({ ...configAvancado, bonus_sequencia_5: val })}
-                keyboardType="number-pad"
-              />
-            </View>
-
-            <View style={styles.configRow}>
-              <Text style={styles.configLabel}>Penalidade por inatividade</Text>
-              <Switch
-                value={configAvancado.penalidade_inatividade === "true"}
-                onValueChange={(val) =>
-                  setConfigAvancado({ ...configAvancado, penalidade_inatividade: val ? "true" : "false" })
-                }
-                trackColor={{ false: "#D1D5DB", true: "#7D3CFF" }}
-                thumbColor="#FFF"
-              />
-            </View>
-
-            {configAvancado.penalidade_inatividade === "true" && (
-              <>
-                <View style={styles.configRow}>
-                  <Text style={styles.configLabel}>Dias de inatividade</Text>
-                  <TextInput
-                    style={styles.configInput}
-                    value={configAvancado.dias_inatividade}
-                    onChangeText={(val) => setConfigAvancado({ ...configAvancado, dias_inatividade: val })}
-                    keyboardType="number-pad"
-                  />
-                </View>
-
-                <View style={styles.configRow}>
-                  <Text style={styles.configLabel}>% de perda por mês</Text>
-                  <TextInput
-                    style={styles.configInput}
-                    value={configAvancado.percentual_penalidade}
-                    onChangeText={(val) => setConfigAvancado({ ...configAvancado, percentual_penalidade: val })}
-                    keyboardType="number-pad"
-                  />
-                </View>
-              </>
-            )}
+            <Text style={styles.configHint}>Número máximo de atletas no ranking.</Text>
           </View>
-        )}
 
-        {formato === "elo" && (
+          {/* Limite de jogos por mês */}
           <View style={styles.configCard}>
-            <Text style={styles.configTitle}>⚙️ Configurações ELO Rating</Text>
-            
+            <Text style={styles.configTitulo}>Limite de Jogos por Mês</Text>
             <View style={styles.configRow}>
-              <Text style={styles.configLabel}>Rating inicial baseado no perfil</Text>
-              <Switch
-                value={configElo.valor_inicial_baseado_perfil === "true"}
-                onValueChange={(val) =>
-                  setConfigElo({ ...configElo, valor_inicial_baseado_perfil: val ? "true" : "false" })
-                }
-                trackColor={{ false: "#D1D5DB", true: "#7D3CFF" }}
-                thumbColor="#FFF"
+              <Text style={styles.configLabel}>Máx. jogos por atleta/mês</Text>
+              <TextInput
+                style={styles.configInput}
+                value={simplesLimiteJogosMes}
+                onChangeText={setSimplesLimiteJogosMes}
+                keyboardType="number-pad"
+                placeholder="Ex: 3"
               />
             </View>
             <Text style={styles.configHint}>
-              Se ativado, o rating inicial será baseado na categoria do perfil do jogador
+              Apenas os primeiros X jogos do mês contam para o ranking. 0 = sem limite.
             </Text>
-
-            {configElo.valor_inicial_baseado_perfil === "false" && (
-              <View style={styles.configRow}>
-                <Text style={styles.configLabel}>Rating inicial padrão</Text>
-                <TextInput
-                  style={styles.configInput}
-                  value={configElo.valor_inicial_padrao}
-                  onChangeText={(val) => setConfigElo({ ...configElo, valor_inicial_padrao: val })}
-                  keyboardType="number-pad"
-                />
-              </View>
-            )}
-
-            <View style={styles.configRow}>
-              <Text style={styles.configLabel}>Fator K</Text>
-              <TextInput
-                style={styles.configInput}
-                value={configElo.fator_k}
-                onChangeText={(val) => setConfigElo({ ...configElo, fator_k: val })}
-                keyboardType="number-pad"
-              />
-            </View>
-            <Text style={styles.configHint}>Quanto maior, mais pontos ganhos/perdidos por partida</Text>
-
-            <View style={styles.configRow}>
-              <Text style={styles.configLabel}>Período de calibração (jogos)</Text>
-              <TextInput
-                style={styles.configInput}
-                value={configElo.periodo_calibracao}
-                onChangeText={(val) => setConfigElo({ ...configElo, periodo_calibracao: val })}
-                keyboardType="number-pad"
-              />
-            </View>
-            <Text style={styles.configHint}>Primeiros jogos com variação maior de rating</Text>
           </View>
+
+          {/* Modo de sorteio */}
+          <View style={styles.configCard}>
+            <Text style={styles.configTitulo}>Modo de Confrontos</Text>
+
+            <TouchableOpacity
+              style={[styles.opcaoCard, simplesModoSorteio === "livre" && styles.opcaoCardAtivo]}
+              onPress={() => setSimplesModoSorteio("livre")}
+            >
+              <View style={styles.opcaoHeader}>
+                <Ionicons
+                  name={simplesModoSorteio === "livre" ? "radio-button-on" : "radio-button-off"}
+                  size={20}
+                  color={simplesModoSorteio === "livre" ? "#7D3CFF" : "#9CA3AF"}
+                />
+                <Text style={[styles.opcaoLabel, simplesModoSorteio === "livre" && styles.opcaoLabelAtivo]}>
+                  Jogos Livres
+                </Text>
+              </View>
+              <Text style={styles.opcaoDesc}>
+                Cada atleta escolhe com quem quer jogar dentro do ranking, respeitando o limite mensal.
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.opcaoCard, simplesModoSorteio === "sorteio" && styles.opcaoCardAtivo]}
+              onPress={() => setSimplesModoSorteio("sorteio")}
+            >
+              <View style={styles.opcaoHeader}>
+                <Ionicons
+                  name={simplesModoSorteio === "sorteio" ? "radio-button-on" : "radio-button-off"}
+                  size={20}
+                  color={simplesModoSorteio === "sorteio" ? "#7D3CFF" : "#9CA3AF"}
+                />
+                <Text style={[styles.opcaoLabel, simplesModoSorteio === "sorteio" && styles.opcaoLabelAtivo]}>
+                  Sorteio Automático
+                </Text>
+              </View>
+              <Text style={styles.opcaoDesc}>
+                No início de cada mês, os confrontos são sorteados automaticamente pelo sistema.
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Pontuação */}
+          {renderPontuacao(
+            simplesModoPontos, setSimplesModoPontos,
+            simplesPontosFixo, setSimplesPontosFixo,
+            simplesPontosDominante, setSimplesPontosDominante,
+            simplesPontosNormal, setSimplesPontosNormal,
+            simplesPerdedorGames, setSimplesPerdedorGames
+          )}
+
+          {/* Info reorganização */}
+          <View style={styles.infoBox}>
+            <Ionicons name="information-circle-outline" size={20} color="#7D3CFF" />
+            <Text style={styles.infoBoxText}>
+              Ao final de cada mês, o ranking é reorganizado automaticamente de acordo com a pontuação acumulada.
+            </Text>
+          </View>
+        </View>
+      );
+    }
+
+    // ATP
+    return (
+      <View style={styles.etapaContainer}>
+        <Text style={styles.etapaTitulo}>Configurações — ATP</Text>
+
+        {/* Categorias */}
+        <View style={styles.configCard}>
+          <Text style={styles.configTitulo}>Categorias</Text>
+          <Text style={styles.configHint}>
+            Cada categoria comporta 8 atletas. Ao final de cada mês, os atletas sobem ou descem de categoria automaticamente conforme a pontuação.
+          </Text>
+          {["Grand Slam", "Master 1000", "ATP 500", "ATP 250", "Challenger", "Qualifying"].map((cat, idx) => (
+            <View key={idx} style={styles.categoriaRow}>
+              <Text style={styles.categoriaNome}>{cat}</Text>
+              <Text style={[styles.configHint, { color: "#7D3CFF", fontWeight: "600" }]}>8 atletas</Text>
+            </View>
+          ))}
+        </View>
+
+        {/* Tamanho do bloco */}
+        <View style={styles.configCard}>
+          <Text style={styles.configTitulo}>Tamanho do Bloco por Categoria</Text>
+
+          <View style={styles.segmentRow}>
+            <TouchableOpacity
+              style={[styles.segBtn, atpTamanhoBloco === 4 && styles.segBtnAtivo]}
+              onPress={() => setAtpTamanhoBloco(4)}
+            >
+              <Text style={[styles.segBtnText, atpTamanhoBloco === 4 && styles.segBtnTextAtivo]}>
+                Bloco de 4
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.segBtn, atpTamanhoBloco === 8 && styles.segBtnAtivo]}
+              onPress={() => setAtpTamanhoBloco(8)}
+            >
+              <Text style={[styles.segBtnText, atpTamanhoBloco === 8 && styles.segBtnTextAtivo]}>
+                Bloco de 8
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {atpTamanhoBloco === 4 ? (
+            <View style={styles.infoBox}>
+              <Ionicons name="information-circle-outline" size={20} color="#7D3CFF" />
+              <Text style={styles.infoBoxText}>
+                Com bloco de 4, todos os atletas da categoria jogam entre si no mesmo mês (round-robin). Cada atleta faz exatamente 3 jogos.
+              </Text>
+            </View>
+          ) : (
+            <>
+              <Text style={[styles.configHint, { marginTop: 12 }]}>
+                Com bloco de 8, escolha como os confrontos serão definidos:
+              </Text>
+
+              <TouchableOpacity
+                style={[styles.opcaoCard, atpModoBloco8 === "sorteio" && styles.opcaoCardAtivo]}
+                onPress={() => setAtpModoBloco8("sorteio")}
+              >
+                <View style={styles.opcaoHeader}>
+                  <Ionicons
+                    name={atpModoBloco8 === "sorteio" ? "radio-button-on" : "radio-button-off"}
+                    size={20}
+                    color={atpModoBloco8 === "sorteio" ? "#7D3CFF" : "#9CA3AF"}
+                  />
+                  <Text style={[styles.opcaoLabel, atpModoBloco8 === "sorteio" && styles.opcaoLabelAtivo]}>
+                    Sorteio Automático
+                  </Text>
+                </View>
+                <Text style={styles.opcaoDesc}>
+                  No início do mês, o sistema sorteia os confrontos de cada atleta dentro da sua categoria.
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.opcaoCard, atpModoBloco8 === "livre" && styles.opcaoCardAtivo]}
+                onPress={() => setAtpModoBloco8("livre")}
+              >
+                <View style={styles.opcaoHeader}>
+                  <Ionicons
+                    name={atpModoBloco8 === "livre" ? "radio-button-on" : "radio-button-off"}
+                    size={20}
+                    color={atpModoBloco8 === "livre" ? "#7D3CFF" : "#9CA3AF"}
+                  />
+                  <Text style={[styles.opcaoLabel, atpModoBloco8 === "livre" && styles.opcaoLabelAtivo]}>
+                    Jogos Livres
+                  </Text>
+                </View>
+                <Text style={styles.opcaoDesc}>
+                  Cada atleta vê quem está na sua categoria e marca o jogo com quem quiser, respeitando o limite mensal.
+                </Text>
+              </TouchableOpacity>
+            </>
+          )}
+        </View>
+
+        {/* Limite de jogos por mês — fixo em 3 */}
+        <View style={styles.infoBox}>
+          <Ionicons name="calendar-outline" size={20} color="#7D3CFF" />
+          <Text style={styles.infoBoxText}>
+            {atpTamanhoBloco === 4
+              ? "No bloco de 4, cada atleta joga exatamente 3 jogos por mês (round-robin completo)."
+              : "Limite fixo de 3 jogos por atleta por mês. Apenas esses jogos contam para o ranking."}
+          </Text>
+        </View>
+
+        {/* Pontuação */}
+        {renderPontuacao(
+          atpModoPontos, setAtpModoPontos,
+          atpPontosFixo, setAtpPontosFixo,
+          atpPontosDominante, setAtpPontosDominante,
+          atpPontosNormal, setAtpPontosNormal,
+          atpPerdedorGames, setAtpPerdedorGames
         )}
 
-        <View style={styles.navigationButtons}>
-          <TouchableOpacity style={styles.backButton} onPress={() => setEtapa(1)}>
-            <Ionicons name="arrow-back" size={20} color="#7D3CFF" />
-            <Text style={styles.backButtonText}>Voltar</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.nextButton}
-            onPress={() => {
-              if (validarEtapa2()) setEtapa(3);
-            }}
-          >
-            <Text style={styles.nextButtonText}>Próximo</Text>
-            <Ionicons name="arrow-forward" size={20} color="#FFF" />
-          </TouchableOpacity>
+        {/* Info reorganização */}
+        <View style={styles.infoBox}>
+          <Ionicons name="information-circle-outline" size={20} color="#7D3CFF" />
+          <Text style={styles.infoBoxText}>
+            Ao final de cada mês, o ranking é reorganizado automaticamente. Os atletas com mais pontos sobem de categoria e os com menos pontos descem.
+          </Text>
         </View>
       </View>
     );
@@ -846,583 +564,277 @@ export default function CriarRankingScreen() {
 
   function renderEtapa3() {
     return (
-      <View>
-        {/* Tipo de Acesso */}
-        <View style={styles.inputGroup}>
-          <Text style={styles.label}>
-            Tipo de Acesso <Text style={styles.required}>*</Text>
-          </Text>
-          <View style={styles.acessoGrid}>
-            {TIPOS_ACESSO.map((ta) => (
-              <TouchableOpacity
-                key={ta.id}
-                style={[styles.acessoCard, tipoAcesso === ta.id && styles.acessoCardActive]}
-                onPress={() => setTipoAcesso(ta.id)}
-              >
-                <Ionicons
-                  name={ta.icon as any}
-                  size={32}
-                  color={tipoAcesso === ta.id ? "#FFF" : "#7D3CFF"}
-                />
-                <Text style={[styles.acessoLabel, tipoAcesso === ta.id && styles.acessoLabelActive]}>
-                  {ta.label}
-                </Text>
-                <Text style={[styles.acessoDesc, tipoAcesso === ta.id && styles.acessoDescActive]}>
-                  {ta.descricao}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
+      <View style={styles.etapaContainer}>
+        <Text style={styles.etapaTitulo}>Acesso e Regras</Text>
 
-        {/* Regras */}
-        <View style={styles.inputGroup}>
-          <Text style={styles.label}>Regras do Ranking</Text>
-          <TextInput
-            style={[styles.input, styles.textArea]}
-            value={regras}
-            onChangeText={setRegras}
-            placeholder="Digite as regras e orientações do ranking..."
-            placeholderTextColor="#9CA3AF"
-            multiline
-            numberOfLines={4}
-          />
-        </View>
-
-        <View style={styles.navigationButtons}>
-          <TouchableOpacity style={styles.backButton} onPress={() => setEtapa(2)}>
-            <Ionicons name="arrow-back" size={20} color="#7D3CFF" />
-            <Text style={styles.backButtonText}>Voltar</Text>
-          </TouchableOpacity>
-
+        <Text style={styles.label}>Tipo de Acesso <Text style={styles.required}>*</Text></Text>
+        {TIPOS_ACESSO.map((ta) => (
           <TouchableOpacity
-            style={[styles.createButton, loading && styles.createButtonDisabled]}
-            onPress={handleCriarRanking}
-            disabled={loading}
+            key={ta.id}
+            style={[styles.opcaoCard, tipoAcesso === ta.id && styles.opcaoCardAtivo]}
+            onPress={() => setTipoAcesso(ta.id)}
           >
-            {loading ? (
-              <ActivityIndicator size="small" color="#FFF" />
-            ) : (
-              <>
-                <Text style={styles.createButtonText}>Criar Ranking</Text>
-                <Ionicons name="checkmark-circle" size={20} color="#FFF" />
-              </>
-            )}
+            <View style={styles.opcaoHeader}>
+              <Ionicons
+                name={tipoAcesso === ta.id ? "radio-button-on" : "radio-button-off"}
+                size={20}
+                color={tipoAcesso === ta.id ? "#7D3CFF" : "#9CA3AF"}
+              />
+              <Ionicons name={ta.icon as any} size={18} color={tipoAcesso === ta.id ? "#7D3CFF" : "#6B7280"} style={{ marginLeft: 8 }} />
+              <Text style={[styles.opcaoLabel, tipoAcesso === ta.id && styles.opcaoLabelAtivo, { marginLeft: 6 }]}>
+                {ta.label}
+              </Text>
+            </View>
+            <Text style={styles.opcaoDesc}>{ta.descricao}</Text>
           </TouchableOpacity>
-        </View>
+        ))}
+
+        <Text style={[styles.label, { marginTop: 20 }]}>Regras do Ranking</Text>
+        <TextInput
+          style={[styles.input, { height: 120, textAlignVertical: "top" }]}
+          placeholder="Descreva as regras específicas do seu ranking (opcional)..."
+          value={regras}
+          onChangeText={setRegras}
+          multiline
+        />
       </View>
     );
   }
 
+  // ── Render principal ───────────────────────────────────────────────────────
   return (
     <View style={styles.container}>
-      <AppHeader title="Criar Ranking" />
+      <AppHeader title={`Criar Ranking — ${etapa}/3`} showBack />
 
-      <ScrollView style={styles.scrollView} contentContainerStyle={styles.scrollContent}>
-        {/* Indicador de Etapas */}
-        <View style={styles.stepsContainer}>
-          <View style={styles.stepItem}>
-            <View style={[styles.stepCircle, etapa >= 1 && styles.stepCircleActive]}>
-              <Text style={[styles.stepNumber, etapa >= 1 && styles.stepNumberActive]}>1</Text>
-            </View>
-            <Text style={styles.stepLabel}>Básico</Text>
-          </View>
+      {/* Indicador de progresso */}
+      <View style={styles.progressBar}>
+        {[1, 2, 3].map((e) => (
+          <View
+            key={e}
+            style={[styles.progressStep, etapa >= e && styles.progressStepAtivo]}
+          />
+        ))}
+      </View>
 
-          <View style={[styles.stepLine, etapa >= 2 && styles.stepLineActive]} />
-
-          <View style={styles.stepItem}>
-            <View style={[styles.stepCircle, etapa >= 2 && styles.stepCircleActive]}>
-              <Text style={[styles.stepNumber, etapa >= 2 && styles.stepNumberActive]}>2</Text>
-            </View>
-            <Text style={styles.stepLabel}>Configurações</Text>
-          </View>
-
-          <View style={[styles.stepLine, etapa >= 3 && styles.stepLineActive]} />
-
-          <View style={styles.stepItem}>
-            <View style={[styles.stepCircle, etapa >= 3 && styles.stepCircleActive]}>
-              <Text style={[styles.stepNumber, etapa >= 3 && styles.stepNumberActive]}>3</Text>
-            </View>
-            <Text style={styles.stepLabel}>Acesso</Text>
-          </View>
-        </View>
-
-        {/* Conteúdo por Etapa */}
+      <ScrollView contentContainerStyle={styles.scroll}>
         {etapa === 1 && renderEtapa1()}
         {etapa === 2 && renderEtapa2()}
         {etapa === 3 && renderEtapa3()}
       </ScrollView>
 
-      {/* Modal de Explicação */}
-      <Modal visible={showExplicacaoModal} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Ionicons name={formatoExplicacao?.icon as any} size={28} color="#7D3CFF" />
-              <Text style={styles.modalTitle}>{formatoExplicacao?.label}</Text>
-            </View>
-            
-            <ScrollView style={styles.modalBody}>
-              <Text style={styles.modalText}>{formatoExplicacao?.explicacao}</Text>
-            </ScrollView>
+      {/* Botões de navegação */}
+      <View style={styles.navContainer}>
+        {etapa > 1 && (
+          <TouchableOpacity
+            style={[styles.navBtn, styles.navBtnSecundario]}
+            onPress={() => setEtapa((e) => (e - 1) as 1 | 2 | 3)}
+          >
+            <Ionicons name="chevron-back" size={20} color="#7D3CFF" />
+            <Text style={styles.navBtnTextSecundario}>Anterior</Text>
+          </TouchableOpacity>
+        )}
 
-            <TouchableOpacity
-              style={styles.modalCloseButton}
-              onPress={() => setShowExplicacaoModal(false)}
-            >
-              <Text style={styles.modalCloseText}>Entendi</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
+        {etapa < 3 ? (
+          <TouchableOpacity
+            style={[styles.navBtn, styles.navBtnPrimario, etapa === 1 && { flex: 1 }]}
+            onPress={() => {
+              if (etapa === 1 && !validarEtapa1()) return;
+              if (etapa === 2 && !validarEtapa2()) return;
+              setEtapa((e) => (e + 1) as 1 | 2 | 3);
+            }}
+          >
+            <Text style={styles.navBtnTextPrimario}>Próximo</Text>
+            <Ionicons name="chevron-forward" size={20} color="#FFF" />
+          </TouchableOpacity>
+        ) : (
+          <TouchableOpacity
+            style={[styles.navBtn, styles.navBtnPrimario]}
+            onPress={handleCriarRanking}
+            disabled={loading}
+          >
+            {loading ? (
+              <ActivityIndicator color="#FFF" />
+            ) : (
+              <>
+                <Ionicons name="checkmark-circle-outline" size={20} color="#FFF" />
+                <Text style={styles.navBtnTextPrimario}>Criar Ranking</Text>
+              </>
+            )}
+          </TouchableOpacity>
+        )}
+      </View>
     </View>
   );
 }
 
-/* ==================== ESTILOS ==================== */
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#F9FAFB",
-  },
-  scrollView: {
-    flex: 1,
-  },
-  scrollContent: {
-    padding: 20,
-    paddingBottom: 40,
-  },
-  stepsContainer: {
+  container: { flex: 1, backgroundColor: "#F9FAFB" },
+  scroll: { padding: 20, paddingBottom: 40 },
+
+  progressBar: {
     flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 32,
+    gap: 6,
     paddingHorizontal: 20,
-  },
-  stepItem: {
-    alignItems: "center",
-  },
-  stepCircle: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: "#E5E7EB",
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 8,
-  },
-  stepCircleActive: {
-    backgroundColor: "#7D3CFF",
-  },
-  stepNumber: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: "#9CA3AF",
-  },
-  stepNumberActive: {
-    color: "#FFF",
-  },
-  stepLabel: {
-    fontSize: 12,
-    color: "#6B7280",
-    fontWeight: "500",
-  },
-  stepLine: {
-    flex: 1,
-    height: 2,
-    backgroundColor: "#E5E7EB",
-    marginHorizontal: 8,
-  },
-  stepLineActive: {
-    backgroundColor: "#7D3CFF",
-  },
-  inputGroup: {
-    marginBottom: 24,
-  },
-  label: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: "#1F2937",
-    marginBottom: 8,
-  },
-  required: {
-    color: "#EF4444",
-  },
-  hint: {
-    fontSize: 13,
-    color: "#6B7280",
-    marginBottom: 12,
-  },
-  input: {
+    paddingVertical: 12,
     backgroundColor: "#FFF",
-    padding: 14,
-    borderRadius: 12,
-    fontSize: 16,
-    color: "#1F2937",
-    borderWidth: 1,
-    borderColor: "#E5E7EB",
-  },
-  textArea: {
-    minHeight: 100,
-    textAlignVertical: "top",
-  },
-  formatoGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 12,
-  },
-  formatoCard: {
-    backgroundColor: "#FFF",
-    padding: 16,
-    borderRadius: 12,
-    alignItems: "center",
-    borderWidth: 2,
-    borderColor: "#E5E7EB",
-    minHeight: 140,
-    justifyContent: "center",
-  },
-  formatoCardActive: {
-    backgroundColor: "#7D3CFF",
-    borderColor: "#7D3CFF",
-  },
-  formatoLabel: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: "#1F2937",
-    marginTop: 8,
-    textAlign: "center",
-  },
-  formatoLabelActive: {
-    color: "#FFF",
-  },
-  formatoDesc: {
-    fontSize: 12,
-    color: "#6B7280",
-    textAlign: "center",
-    marginTop: 4,
-  },
-  formatoDescActive: {
-    color: "#E0E7FF",
-  },
-  infoButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 4,
-    marginTop: 8,
-    padding: 8,
-  },
-  infoButtonText: {
-    fontSize: 13,
-    color: "#7D3CFF",
-    fontWeight: "600",
-  },
-  periodoButtons: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  periodoButton: {
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    borderRadius: 20,
-    backgroundColor: "#FFF",
-    borderWidth: 1,
-    borderColor: "#E5E7EB",
-  },
-  periodoButtonActive: {
-    backgroundColor: "#7D3CFF",
-    borderColor: "#7D3CFF",
-  },
-  periodoButtonText: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#6B7280",
-  },
-  periodoButtonTextActive: {
-    color: "#FFF",
-  },
-  optionCard: {
-    backgroundColor: "#FFF",
-    padding: 16,
-    borderRadius: 12,
-    marginBottom: 12,
-    borderWidth: 2,
-    borderColor: "#E5E7EB",
-  },
-  optionCardActive: {
-    borderColor: "#7D3CFF",
-    backgroundColor: "#F5F3FF",
-  },
-  optionHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    marginBottom: 8,
-  },
-  optionLabel: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: "#1F2937",
-  },
-  optionLabelActive: {
-    color: "#7D3CFF",
-  },
-  optionDesc: {
-    fontSize: 14,
-    color: "#6B7280",
-    marginLeft: 36,
-  },
-  categoriasGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  categoriaChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 20,
-    backgroundColor: "#FFF",
-    borderWidth: 1,
-    borderColor: "#E5E7EB",
-  },
-  categoriaChipActive: {
-    backgroundColor: "#7D3CFF",
-    borderColor: "#7D3CFF",
-  },
-  categoriaChipText: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#6B7280",
-  },
-  categoriaChipTextActive: {
-    color: "#FFF",
-  },
-  categoriaChipNivel: {
-    fontSize: 11,
-    color: "#9CA3AF",
-  },
-  categoriaChipNivelActive: {
-    color: "#E0E7FF",
-  },
-  infoBox: {
-    flexDirection: "row",
-    gap: 12,
-    backgroundColor: "#EEF2FF",
-    padding: 16,
-    borderRadius: 12,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: "#C7D2FE",
-  },
-  infoBoxText: {
-    flex: 1,
-    fontSize: 14,
-    color: "#4338CA",
-    lineHeight: 20,
-  },
-  configCard: {
-    backgroundColor: "#F9FAFB",
-    padding: 16,
-    borderRadius: 12,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: "#E5E7EB",
-  },
-  configTitle: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: "#1F2937",
-    marginBottom: 12,
-  },
-  configRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 12,
-  },
-  configLabel: {
-    fontSize: 14,
-    color: "#6B7280",
-    flex: 1,
-  },
-  configInput: {
-    width: 80,
-    backgroundColor: "#FFF",
-    padding: 8,
-    borderRadius: 8,
-    textAlign: "center",
-    fontSize: 16,
-    fontWeight: "600",
-    borderWidth: 1,
-    borderColor: "#E5E7EB",
-  },
-  configHint: {
-    fontSize: 12,
-    color: "#9CA3AF",
-    fontStyle: "italic",
-    marginTop: -8,
-    marginBottom: 8,
-  },
-  segmentedControl: {
-    flexDirection: "row",
-    backgroundColor: "#E5E7EB",
-    borderRadius: 8,
-    padding: 2,
-  },
-  segmentButton: {
-    paddingVertical: 6,
-    paddingHorizontal: 16,
-    borderRadius: 6,
-  },
-  segmentButtonActive: {
-    backgroundColor: "#7D3CFF",
-  },
-  segmentText: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#6B7280",
-  },
-  segmentTextActive: {
-    color: "#FFF",
-  },
-  acessoGrid: {
-    gap: 12,
-  },
-  acessoCard: {
-    backgroundColor: "#FFF",
-    padding: 20,
-    borderRadius: 12,
-    alignItems: "center",
-    borderWidth: 2,
-    borderColor: "#E5E7EB",
-  },
-  acessoCardActive: {
-    backgroundColor: "#7D3CFF",
-    borderColor: "#7D3CFF",
-  },
-  acessoLabel: {
-    fontSize: 18,
-    fontWeight: "600",
-    color: "#1F2937",
-    marginTop: 12,
-  },
-  acessoLabelActive: {
-    color: "#FFF",
-  },
-  acessoDesc: {
-    fontSize: 14,
-    color: "#6B7280",
-    textAlign: "center",
-    marginTop: 4,
-  },
-  acessoDescActive: {
-    color: "#E0E7FF",
-  },
-  navigationButtons: {
-    flexDirection: "row",
-    gap: 12,
-    marginTop: 8,
-  },
-  backButton: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    backgroundColor: "#FFF",
-    padding: 16,
-    borderRadius: 12,
-    borderWidth: 2,
-    borderColor: "#7D3CFF",
-  },
-  backButtonText: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: "#7D3CFF",
-  },
-  nextButton: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    backgroundColor: "#7D3CFF",
-    padding: 16,
-    borderRadius: 12,
-  },
-  nextButtonText: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: "#FFF",
-  },
-  createButton: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    backgroundColor: "#27C46E",
-    padding: 16,
-    borderRadius: 12,
-  },
-  createButtonDisabled: {
-    opacity: 0.5,
-  },
-  createButtonText: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: "#FFF",
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.5)",
-    justifyContent: "center",
-    alignItems: "center",
-    padding: 20,
-  },
-  modalContent: {
-    backgroundColor: "#FFF",
-    borderRadius: 16,
-    padding: 24,
-    width: "100%",
-    maxHeight: "80%",
-  },
-  modalHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    marginBottom: 16,
-    paddingBottom: 16,
     borderBottomWidth: 1,
     borderBottomColor: "#E5E7EB",
   },
-  modalTitle: {
+  progressStep: {
+    flex: 1,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: "#E5E7EB",
+  },
+  progressStepAtivo: {
+    backgroundColor: "#7D3CFF",
+  },
+
+  etapaContainer: { gap: 4 },
+  etapaTitulo: {
     fontSize: 20,
     fontWeight: "700",
-    color: "#1F2937",
+    color: "#111827",
+    marginBottom: 16,
   },
-  modalBody: {
-    maxHeight: 400,
-  },
-  modalText: {
+
+  label: { fontSize: 14, fontWeight: "600", color: "#374151", marginTop: 16, marginBottom: 6 },
+  required: { color: "#EF4444" },
+  input: {
+    borderWidth: 1,
+    borderColor: "#D1D5DB",
+    borderRadius: 10,
+    padding: 12,
     fontSize: 15,
-    color: "#4B5563",
-    lineHeight: 24,
+    backgroundColor: "#FFF",
+    color: "#111827",
   },
-  modalCloseButton: {
-    backgroundColor: "#7D3CFF",
-    padding: 16,
+
+  // Formato cards
+  formatoCard: {
+    borderWidth: 1.5,
+    borderColor: "#E5E7EB",
     borderRadius: 12,
+    padding: 14,
+    marginBottom: 10,
+    backgroundColor: "#FFF",
+  },
+  formatoCardAtivo: {
+    borderColor: "#7D3CFF",
+    backgroundColor: "#F5F3FF",
+  },
+  formatoHeader: { flexDirection: "row", alignItems: "flex-start" },
+  formatoNome: { fontSize: 16, fontWeight: "700", color: "#374151" },
+  formatoNomeAtivo: { color: "#7D3CFF" },
+  formatoDesc: { fontSize: 13, color: "#6B7280", marginTop: 2 },
+  formatoDetalhe: { marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: "#EDE9FE", gap: 4 },
+  formatoDetalheItem: { fontSize: 12, color: "#6D28D9" },
+
+  // Config cards
+  configCard: {
+    backgroundColor: "#FFF",
+    borderRadius: 12,
+    padding: 16,
     marginTop: 16,
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+    gap: 8,
   },
-  modalCloseText: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: "#FFF",
+  configTitulo: { fontSize: 15, fontWeight: "700", color: "#111827", marginBottom: 4 },
+  configRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  configLabel: { fontSize: 14, color: "#374151", flex: 1, marginRight: 12 },
+  configInput: {
+    borderWidth: 1,
+    borderColor: "#D1D5DB",
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    fontSize: 15,
+    width: 80,
     textAlign: "center",
+    backgroundColor: "#F9FAFB",
+    color: "#111827",
   },
+  configHint: { fontSize: 12, color: "#6B7280" },
+
+  // Segmented control
+  segmentRow: {
+    flexDirection: "row",
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#D1D5DB",
+    overflow: "hidden",
+    marginTop: 4,
+  },
+  segBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    alignItems: "center",
+    backgroundColor: "#F9FAFB",
+  },
+  segBtnAtivo: { backgroundColor: "#7D3CFF" },
+  segBtnText: { fontSize: 13, fontWeight: "600", color: "#6B7280" },
+  segBtnTextAtivo: { color: "#FFF" },
+
+  // Opção cards (radio)
+  opcaoCard: {
+    borderWidth: 1.5,
+    borderColor: "#E5E7EB",
+    borderRadius: 10,
+    padding: 12,
+    marginTop: 8,
+    backgroundColor: "#FFF",
+  },
+  opcaoCardAtivo: { borderColor: "#7D3CFF", backgroundColor: "#F5F3FF" },
+  opcaoHeader: { flexDirection: "row", alignItems: "center", gap: 8 },
+  opcaoLabel: { fontSize: 14, fontWeight: "600", color: "#374151" },
+  opcaoLabelAtivo: { color: "#7D3CFF" },
+  opcaoDesc: { fontSize: 12, color: "#6B7280", marginTop: 4, marginLeft: 28 },
+
+  // Categorias ATP
+  categoriaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: "#F3F4F6",
+  },
+  categoriaNome: { fontSize: 14, color: "#374151", fontWeight: "500" },
+  categoriaInputWrap: { flexDirection: "row", alignItems: "center" },
+
+  // Info box
+  infoBox: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+    backgroundColor: "#EDE9FE",
+    borderRadius: 10,
+    padding: 12,
+    marginTop: 12,
+  },
+  infoBoxText: { fontSize: 13, color: "#6D28D9", flex: 1 },
+
+  // Navegação
+  navContainer: {
+    flexDirection: "row",
+    gap: 10,
+    padding: 16,
+    backgroundColor: "#FFF",
+    borderTopWidth: 1,
+    borderTopColor: "#E5E7EB",
+  },
+  navBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 14,
+    borderRadius: 12,
+  },
+  navBtnPrimario: { backgroundColor: "#7D3CFF" },
+  navBtnSecundario: { backgroundColor: "#FFF", borderWidth: 1.5, borderColor: "#7D3CFF" },
+  navBtnTextPrimario: { fontSize: 15, fontWeight: "700", color: "#FFF" },
+  navBtnTextSecundario: { fontSize: 15, fontWeight: "700", color: "#7D3CFF" },
 });

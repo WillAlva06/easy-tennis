@@ -16,6 +16,7 @@ import {
 } from "react-native";
 import AppHeader from "../../../../../components/AppHeader";
 import { supabase } from "../../../../../lib/supabase";
+import { notifyRankingApproved } from "../../../../../lib/notifications";
 
 interface Participante {
   id: string;
@@ -43,6 +44,15 @@ interface Ranking {
   formato: string;
   status: string;
   tipo_acesso: string;
+}
+
+// Função auxiliar para limitar nome a 3 palavras
+function limitarNome(nome: string): string {
+  const palavras = nome.split(" ");
+  if (palavras.length > 3) {
+    return palavras.slice(0, 3).join(" ") + "...";
+  }
+  return nome;
 }
 
 export default function GerenciarRankingScreen() {
@@ -163,6 +173,16 @@ export default function GerenciarRankingScreen() {
 
               if (error) throw error;
 
+              // ✅ Enviar push para o atleta aprovado
+              const solicitacao = solicitacoes.find(s => s.id === solicitacaoId);
+              if (solicitacao) {
+                notifyRankingApproved(
+                  solicitacao.jogador_id,
+                  ranking?.nome || 'Ranking',
+                  id as string
+                );
+              }
+
               Alert.alert("Sucesso", `${jogadorNome} foi adicionado ao ranking!`);
               loadData();
             } catch (error) {
@@ -203,14 +223,14 @@ export default function GerenciarRankingScreen() {
     );
   }
 
-  async function handleRemoverParticipante(participanteId: string, nome: string) {
+  async function handleMarcarInativo(participanteId: string, nome: string) {
     Alert.alert(
-      "Remover Participante",
-      `Tem certeza que deseja remover ${nome} do ranking?`,
+      "Marcar como Inativo (Lesionado)",
+      `Marcar ${nome} como inativo? O nome aparecerá em vermelho no ranking até ser reativado.`,
       [
         { text: "Cancelar", style: "cancel" },
         {
-          text: "Remover",
+          text: "Marcar Inativo",
           style: "destructive",
           onPress: async () => {
             try {
@@ -221,10 +241,39 @@ export default function GerenciarRankingScreen() {
 
               if (error) throw error;
 
-              Alert.alert("Sucesso", "Participante removido com sucesso");
+              Alert.alert("Sucesso", `${nome} marcado como inativo. O nome aparecerá em vermelho no ranking.`);
               loadData();
             } catch (error) {
-              Alert.alert("Erro", "Não foi possível remover o participante");
+              Alert.alert("Erro", "Não foi possível alterar o status do participante");
+            }
+          },
+        },
+      ]
+    );
+  }
+
+  async function handleExcluirParticipante(participanteId: string, nome: string) {
+    Alert.alert(
+      "Excluir do Ranking",
+      `Tem certeza que deseja EXCLUIR ${nome} do ranking permanentemente? Todos os dados do jogador serão removidos e esta ação não pode ser desfeita.`,
+      [
+        { text: "Cancelar", style: "cancel" },
+        {
+          text: "Excluir",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              const { error } = await supabase
+                .from("ranking_participantes")
+                .delete()
+                .eq("id", participanteId);
+
+              if (error) throw error;
+
+              Alert.alert("Excluído", `${nome} foi removido do ranking.`);
+              loadData();
+            } catch (error) {
+              Alert.alert("Erro", "Não foi possível excluir o participante");
             }
           },
         },
@@ -295,9 +344,11 @@ export default function GerenciarRankingScreen() {
           </View>
 
           <View style={styles.participanteInfo}>
-            <Text style={[styles.participanteNome, !isAtivo && styles.participanteNomeInativo]}>
-              {item.nome}
-              {!isAtivo && " (Inativo)"}
+            <Text
+              style={[styles.participanteNome, !isAtivo && styles.participanteNomeLesionado]}
+              numberOfLines={1}
+            >
+              {limitarNome(item.nome)}
             </Text>
             <Text style={styles.participanteStats}>
               {item.pontos} pts • {item.vitorias}V - {item.derrotas}D
@@ -307,19 +358,45 @@ export default function GerenciarRankingScreen() {
 
         <View style={styles.participanteActions}>
           {isAtivo ? (
-            <TouchableOpacity
-              style={styles.actionButton}
-              onPress={() => handleRemoverParticipante(item.id, item.nome)}
-            >
-              <Ionicons name="close-circle" size={24} color="#FF6B6B" />
-            </TouchableOpacity>
+            <>
+              {/* Botão Inativo (lesionado) */}
+              <TouchableOpacity
+                style={[styles.actionButton, styles.actionButtonInativo]}
+                onPress={() => handleMarcarInativo(item.id, item.nome)}
+              >
+                <Ionicons name="bandage" size={12} color="#9b09b8" />
+                <Text style={styles.actionButtonInativoText}>Inativo</Text>
+              </TouchableOpacity>
+
+              {/* Botão Excluir */}
+              <TouchableOpacity
+                style={[styles.actionButton, styles.actionButtonExcluir]}
+                onPress={() => handleExcluirParticipante(item.id, item.nome)}
+              >
+                <Ionicons name="trash" size={12} color="#EF4444" />
+                <Text style={styles.actionButtonExcluirText}>Excluir</Text>
+              </TouchableOpacity>
+            </>
           ) : (
-            <TouchableOpacity
-              style={styles.actionButton}
-              onPress={() => handleReativarParticipante(item.id)}
-            >
-              <Ionicons name="checkmark-circle" size={24} color="#27C46E" />
-            </TouchableOpacity>
+            <>
+              {/* Botão Reativar */}
+              <TouchableOpacity
+                style={[styles.actionButton, styles.actionButtonReativar]}
+                onPress={() => handleReativarParticipante(item.id)}
+              >
+                <Ionicons name="checkmark-circle" size={12} color="#27C46E" />
+                <Text style={styles.actionButtonReativarText}>Reativar</Text>
+              </TouchableOpacity>
+
+              {/* Botão Excluir */}
+              <TouchableOpacity
+                style={[styles.actionButton, styles.actionButtonExcluir]}
+                onPress={() => handleExcluirParticipante(item.id, item.nome)}
+              >
+                <Ionicons name="trash" size={14} color="#EF4444" />
+                <Text style={styles.actionButtonExcluirText}>Excluir</Text>
+              </TouchableOpacity>
+            </>
           )}
         </View>
       </View>
@@ -381,100 +458,55 @@ export default function GerenciarRankingScreen() {
     );
   }
 
-  if (!ranking) {
-    return (
-      <View style={styles.container}>
-        <AppHeader title="Gerenciar Ranking" showBack />
-        <View style={styles.emptyContainer}>
-          <Text style={styles.emptyText}>Ranking não encontrado</Text>
-        </View>
-      </View>
-    );
-  }
-
-  const participantesAtivos = participantes.filter((p) => p.status === "ativo");
-  const participantesInativos = participantes.filter((p) => p.status !== "ativo");
-  const mostrarSolicitacoes = ranking.tipo_acesso === "privado" || ranking.tipo_acesso === "por_convite";
-
   return (
     <View style={styles.container}>
-      <AppHeader title={ranking.nome} showBack />
+      <AppHeader title="Gerenciar Ranking" showBack />
 
+      {/* Abas */}
+      <View style={styles.tabsContainer}>
+        <TouchableOpacity
+          style={[styles.tab, abaAtiva === "participantes" && styles.tabAtivo]}
+          onPress={() => setAbaAtiva("participantes")}
+        >
+          <Text style={[styles.tabText, abaAtiva === "participantes" && styles.tabTextAtivo]}>
+            Participantes ({participantes.length})
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.tab, abaAtiva === "solicitacoes" && styles.tabAtivo]}
+          onPress={() => setAbaAtiva("solicitacoes")}
+        >
+          <Text style={[styles.tabText, abaAtiva === "solicitacoes" && styles.tabTextAtivo]}>
+            Solicitações ({solicitacoes.length})
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Conteúdo */}
       <View style={styles.content}>
-        {/* Header com Estatísticas */}
-        <View style={styles.statsContainer}>
-          <View style={styles.statCard}>
-            <Text style={styles.statValue}>{participantesAtivos.length}</Text>
-            <Text style={styles.statLabel}>Participantes Ativos</Text>
-          </View>
-
-          <View style={styles.statCard}>
-            <Text style={styles.statValue}>{participantesInativos.length}</Text>
-            <Text style={styles.statLabel}>Inativos</Text>
-          </View>
-
-          {mostrarSolicitacoes && (
-            <View style={styles.statCard}>
-              <Text style={[styles.statValue, solicitacoes.length > 0 && styles.statValueAlert]}>
-                {solicitacoes.length}
-              </Text>
-              <Text style={styles.statLabel}>Solicitações</Text>
-            </View>
-          )}
-        </View>
-
-        {/* Abas (se tiver solicitações) */}
-        {mostrarSolicitacoes && (
-          <View style={styles.tabsContainer}>
-            <TouchableOpacity
-              style={[styles.tab, abaAtiva === "participantes" && styles.tabActive]}
-              onPress={() => setAbaAtiva("participantes")}
-            >
-              <Text style={[styles.tabText, abaAtiva === "participantes" && styles.tabTextActive]}>
-                Participantes ({participantesAtivos.length})
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.tab, abaAtiva === "solicitacoes" && styles.tabActive]}
-              onPress={() => setAbaAtiva("solicitacoes")}
-            >
-              <Text style={[styles.tabText, abaAtiva === "solicitacoes" && styles.tabTextActive]}>
-                Solicitações ({solicitacoes.length})
-              </Text>
-              {solicitacoes.length > 0 && <View style={styles.badge} />}
-            </TouchableOpacity>
-          </View>
-        )}
-
-        {/* Ações Rápidas */}
-        <View style={styles.actionsContainer}>
-          <TouchableOpacity style={styles.actionCard} onPress={handleZerarPontos}>
-            <Ionicons name="refresh" size={24} color="#7D3CFF" />
-            <Text style={styles.actionCardText}>Zerar Pontos</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.actionCard}
-            onPress={() => router.push(`/empresa/ranking/${id}/editar` as any)}
-          >
-            <Ionicons name="create" size={24} color="#7D3CFF" />
-            <Text style={styles.actionCardText}>Editar Ranking</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Conteúdo baseado na aba ativa */}
         {abaAtiva === "participantes" ? (
-          // Lista de Participantes
-          participantes.length === 0 ? (
-            <View style={styles.emptyContainer}>
-              <Ionicons name="people-outline" size={80} color="#CCC" />
-              <Text style={styles.emptyTitle}>Nenhum participante</Text>
-              <Text style={styles.emptyText}>
-                Aguarde jogadores se inscreverem no ranking
-              </Text>
+          <>
+            {/* Botões de ação */}
+            <View style={styles.actionsHeader}>
+              <TouchableOpacity
+                style={styles.headerButton}
+                onPress={() => router.push(`/empresa/academia/ranking/${id}/editar`)}
+              >
+                <Ionicons name="create-outline" size={20} color="#7D3CFF" />
+                <Text style={styles.headerButtonText}>Editar Ranking</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.headerButton}
+                onPress={handleZerarPontos}
+              >
+                <Ionicons name="refresh-outline" size={20} color="#FF6B6B" />
+                <Text style={[styles.headerButtonText, { color: "#FF6B6B" }]}>Zerar Pontos</Text>
+              </TouchableOpacity>
             </View>
-          ) : (
+
+            {/* Lista de participantes */}
             <FlatList
               data={participantes}
               renderItem={renderParticipante}
@@ -490,44 +522,28 @@ export default function GerenciarRankingScreen() {
                   colors={["#7D3CFF"]}
                 />
               }
-              ListHeaderComponent={
-                <Text style={styles.sectionTitle}>Participantes</Text>
-              }
             />
-          )
+          </>
         ) : (
-          // Lista de Solicitações
-          solicitacoes.length === 0 ? (
-            <View style={styles.emptyContainer}>
-              <Ionicons name="mail-open-outline" size={80} color="#CCC" />
-              <Text style={styles.emptyTitle}>Nenhuma solicitação</Text>
-              <Text style={styles.emptyText}>
-                Não há solicitações de acesso pendentes
-              </Text>
-            </View>
-          ) : (
-            <FlatList
-              data={solicitacoes}
-              renderItem={renderSolicitacao}
-              keyExtractor={(item) => item.id}
-              contentContainerStyle={styles.listContent}
-              refreshControl={
-                <RefreshControl
-                  refreshing={refreshing}
-                  onRefresh={() => {
-                    setRefreshing(true);
-                    loadData();
-                  }}
-                  colors={["#7D3CFF"]}
-                />
-              }
-              ListHeaderComponent={
-                <Text style={styles.sectionTitle}>Solicitações Pendentes</Text>
-              }
-            />
-          )
+          <FlatList
+            data={solicitacoes}
+            renderItem={renderSolicitacao}
+            keyExtractor={(item) => item.id}
+            contentContainerStyle={styles.listContent}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={() => {
+                  setRefreshing(true);
+                  loadData();
+                }}
+                colors={["#7D3CFF"]}
+              />
+            }
+          />
         )}
-      </View>    </View>
+      </View>
+    </View>
   );
 }
 
@@ -536,114 +552,68 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: "#F3F4F6",
   },
-  content: {
-    flex: 1,
-  },
   loadingContainer: {
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
   },
-  statsContainer: {
-    flexDirection: "row",
-    padding: 16,
-    gap: 12,
-    backgroundColor: "#FFF",
-    borderBottomWidth: 1,
-    borderBottomColor: "#E5E7EB",
-  },
-  statCard: {
-    flex: 1,
-    backgroundColor: "#F9FAFB",
-    padding: 16,
-    borderRadius: 8,
-    alignItems: "center",
-  },
-  statValue: {
-    fontSize: 24,
-    fontWeight: "bold",
-    color: "#7D3CFF",
-    marginBottom: 4,
-  },
-  statValueAlert: {
-    color: "#EF4444",
-  },
-  statLabel: {
-    fontSize: 12,
-    color: "#6B7280",
-    textAlign: "center",
-  },
-  
-  // ABAS
   tabsContainer: {
     flexDirection: "row",
-    backgroundColor: "#FFF",
     borderBottomWidth: 1,
     borderBottomColor: "#E5E7EB",
+    backgroundColor: "#FFF",
   },
   tab: {
     flex: 1,
     paddingVertical: 16,
+    paddingHorizontal: 12,
     alignItems: "center",
     justifyContent: "center",
-    borderBottomWidth: 2,
-    borderBottomColor: "transparent",
-    position: "relative",
   },
-  tabActive: {
+  tabAtivo: {
+    borderBottomWidth: 3,
     borderBottomColor: "#7D3CFF",
   },
   tabText: {
     fontSize: 14,
-    fontWeight: "600",
+    fontWeight: "500",
     color: "#6B7280",
   },
-  tabTextActive: {
+  tabTextAtivo: {
     color: "#7D3CFF",
+    fontWeight: "600",
   },
-  badge: {
-    position: "absolute",
-    top: 12,
-    right: "30%",
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: "#EF4444",
+  content: {
+    flex: 1,
   },
-
-  actionsContainer: {
+  actionsHeader: {
     flexDirection: "row",
-    padding: 16,
     gap: 12,
+    padding: 16,
     backgroundColor: "#FFF",
     borderBottomWidth: 1,
     borderBottomColor: "#E5E7EB",
   },
-  actionCard: {
+  headerButton: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    backgroundColor: "#F3F4F6",
-    padding: 14,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
     borderRadius: 8,
+    backgroundColor: "#F3F4F6",
   },
-  actionCardText: {
+  headerButtonText: {
     fontSize: 14,
     fontWeight: "600",
     color: "#7D3CFF",
   },
-  sectionTitle: {
-    fontSize: 18,
-    fontWeight: "600",
-    color: "#1F2937",
-    marginBottom: 16,
-  },
   listContent: {
     padding: 16,
   },
-  
+
   // PARTICIPANTES
   participanteCard: {
     flexDirection: "row",
@@ -660,7 +630,8 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   participanteCardInativo: {
-    opacity: 0.5,
+    borderLeftWidth: 3,
+    borderLeftColor: "#EF4444",
   },
   participanteLeft: {
     flexDirection: "row",
@@ -668,8 +639,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   posicaoBadge: {
-    width: 40,
-    height: 40,
+    width: 30,
+    height: 30,
     borderRadius: 20,
     backgroundColor: "#F3F4F6",
     justifyContent: "center",
@@ -677,7 +648,7 @@ const styles = StyleSheet.create({
     marginRight: 12,
   },
   posicaoText: {
-    fontSize: 16,
+    fontSize: 12,
     fontWeight: "600",
     color: "#1F2937",
   },
@@ -685,24 +656,58 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   participanteNome: {
-    fontSize: 16,
+    fontSize: 13,
     fontWeight: "600",
     color: "#1F2937",
     marginBottom: 4,
   },
-  participanteNomeInativo: {
-    color: "#9CA3AF",
+  participanteNomeLesionado: {
+    color: "#EF4444",
   },
   participanteStats: {
-    fontSize: 14,
+    fontSize: 12,
     color: "#6B7280",
   },
   participanteActions: {
     flexDirection: "row",
-    gap: 8,
+    gap: 6,
+    alignItems: "center",
   },
   actionButton: {
-    padding: 4,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  actionButtonInativo: {
+    borderColor: "#9b09b8",
+    backgroundColor: "#F3E8FF",
+  },
+  actionButtonInativoText: {
+    fontSize: 10,
+    fontWeight: "600",
+    color: "#9b09b8",
+  },
+  actionButtonReativar: {
+    borderColor: "#27C46E",
+    backgroundColor: "#F0FDF4",
+  },
+  actionButtonReativarText: {
+    fontSize: 10,
+    fontWeight: "600",
+    color: "#27C46E",
+  },
+  actionButtonExcluir: {
+    borderColor: "#EF4444",
+    backgroundColor: "#FEF2F2",
+  },
+  actionButtonExcluirText: {
+    fontSize: 10,
+    fontWeight: "600",
+    color: "#EF4444",
   },
 
   // SOLICITAÇÕES
@@ -719,13 +724,14 @@ const styles = StyleSheet.create({
   },
   solicitacaoHeader: {
     flexDirection: "row",
-    marginBottom: 12,
+    alignItems: "flex-start",
+    marginBottom: 16,
   },
   solicitacaoAvatar: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: "#F3F4F6",
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: "#F3E8FF",
     justifyContent: "center",
     alignItems: "center",
     marginRight: 12,
@@ -734,21 +740,20 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   solicitacaoNome: {
-    fontSize: 16,
+    fontSize: 14,
     fontWeight: "600",
     color: "#1F2937",
-    marginBottom: 2,
+    marginBottom: 4,
   },
   solicitacaoData: {
     fontSize: 12,
-    color: "#9CA3AF",
+    color: "#6B7280",
     marginBottom: 4,
   },
   solicitacaoMensagem: {
-    fontSize: 14,
+    fontSize: 12,
     color: "#6B7280",
     fontStyle: "italic",
-    marginTop: 4,
   },
   solicitacaoActions: {
     flexDirection: "row",
@@ -763,34 +768,15 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: 8,
   },
-  solicitacaoButtonAprovar: {
-    backgroundColor: "#27C46E",
-  },
   solicitacaoButtonRecusar: {
     backgroundColor: "#EF4444",
   },
+  solicitacaoButtonAprovar: {
+    backgroundColor: "#27C46E",
+  },
   solicitacaoButtonText: {
-    fontSize: 14,
-    fontWeight: "600",
     color: "#FFF",
-  },
-
-  emptyContainer: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    padding: 32,
-  },
-  emptyTitle: {
-    fontSize: 20,
+    fontSize: 12,
     fontWeight: "600",
-    color: "#1F2937",
-    marginTop: 16,
-    marginBottom: 8,
-  },
-  emptyText: {
-    fontSize: 16,
-    color: "#6B7280",
-    textAlign: "center",
   },
 });

@@ -1,16 +1,19 @@
 // app/(tabs)/menu.tsx
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
+  Modal,
 } from "react-native";
 import UpgradeModal from "@/components/UpgradeModalUniversal";
+import DrawerMenu from "../../components/DrawerMenu";
 import { usePlano } from "../../hooks/usePlano";
+import { useDrawer } from "../../context/DrawerContext";
 
 const MENU_ITEMS = [
   {
@@ -85,12 +88,12 @@ const MENU_ITEMS = [
 
 export default function MenuScreen() {
   const router = useRouter();
-  const { isPremium } = usePlano();
+  const { isPremium, loading } = usePlano();  // ✅ NOVO: Pegar o loading
+  const { drawerVisible, closeDrawer } = useDrawer();
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const [selectedFeature, setSelectedFeature] = useState<any>(null);
 
   function handleMenuPress(item: any) {
-    // Se for premium only e usuário não for premium
     if (item.premiumOnly && !isPremium) {
       setSelectedFeature(item);
       setShowUpgradeModal(true);
@@ -104,48 +107,55 @@ export default function MenuScreen() {
 
   return (
     <View style={styles.container}>
-      {/* Grid de cards BRANCOS - SEM HEADER */}
+      {/* Grid de cards */}
       <ScrollView contentContainerStyle={styles.scrollContent}>
         <View style={styles.grid}>
           {MENU_ITEMS.map((item) => {
-            const isLocked = item.premiumOnly && !isPremium;
+            // ✅ CORRIGIDO: Só mostrar cadeado se NÃO estiver carregando
+            const isLocked = item.premiumOnly && !isPremium && !loading;
             const isPartidas = item.id === "partidas";
-            
+
             return (
               <TouchableOpacity
                 key={item.id}
                 style={[
                   styles.card,
                   isLocked && styles.cardLocked,
-                  isPartidas && styles.cardDestaque
+                  isPartidas && styles.cardDestaque,
                 ]}
                 onPress={() => handleMenuPress(item)}
                 activeOpacity={0.7}
               >
                 <View style={styles.iconContainer}>
-                  <Ionicons 
-                    name={item.icone as any} 
-                    size={48} 
-                    color={isLocked ? "#CCC" : isPartidas ? "#FFF" : "#6D4AFF"} 
+                  <Ionicons
+                    name={item.icone as any}
+                    size={48}
+                    color={
+                      isLocked ? "#CCC" : isPartidas ? "#FFF" : "#6D4AFF"
+                    }
                   />
                   {isLocked && (
                     <View style={styles.lockBadge}>
-                      <Ionicons name="lock-closed" size={20} color="#FFF" />
+                      <Ionicons name="lock-closed" size={14} color="#FFF" />
                     </View>
                   )}
                 </View>
-                <Text style={[
-                  styles.cardTitle, 
-                  isLocked && styles.cardTitleLocked,
-                  isPartidas && styles.cardTitleDestaque
-                ]}>
+                <Text
+                  style={[
+                    styles.cardTitle,
+                    isLocked && styles.cardTitleLocked,
+                    isPartidas && styles.cardTitleDestaque,
+                  ]}
+                >
                   {item.titulo}
                 </Text>
-                <Text style={[
-                  styles.cardSubtitle, 
-                  isLocked && styles.cardSubtitleLocked,
-                  isPartidas && styles.cardSubtitleDestaque
-                ]}>
+                <Text
+                  style={[
+                    styles.cardSubtitle,
+                    isLocked && styles.cardSubtitleLocked,
+                    isPartidas && styles.cardSubtitleDestaque,
+                  ]}
+                >
                   {item.subtitulo}
                 </Text>
               </TouchableOpacity>
@@ -154,7 +164,23 @@ export default function MenuScreen() {
         </View>
       </ScrollView>
 
-      {/* Modal de Upgrade Bonito */}
+      {/* Modal do Drawer */}
+      <Modal
+        visible={drawerVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={closeDrawer}
+      >
+        <View style={styles.drawerOverlay}>
+          <DrawerMenu onClose={closeDrawer} />
+          <TouchableOpacity
+            style={styles.drawerBackdrop}
+            onPress={closeDrawer}
+          />
+        </View>
+      </Modal>
+
+      {/* Modal de Upgrade */}
       <UpgradeModal
         visible={showUpgradeModal}
         onClose={() => setShowUpgradeModal(false)}
@@ -238,5 +264,16 @@ const styles = StyleSheet.create({
   },
   cardSubtitleLocked: {
     color: "#D1D5DB",
+  },
+  // Drawer styles
+  drawerOverlay: {
+    flex: 1,
+    flexDirection: "row",
+    backgroundColor: "rgba(0, 0, 0, 0.5)",
+    justifyContent: "flex-start",
+  },
+  drawerBackdrop: {
+    flex: 1,
+    backgroundColor: "transparent",
   },
 });

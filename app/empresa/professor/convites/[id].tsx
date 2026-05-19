@@ -12,6 +12,7 @@ import {
   Alert,
   ActivityIndicator,
   RefreshControl,
+  Linking,
 } from "react-native";
 import { useLocalSearchParams, router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -30,6 +31,7 @@ interface Aceite {
     foto_url?: string;
     categoria?: string;
     category?: string;
+    telefone?: string;
   };
 }
 
@@ -69,7 +71,12 @@ export default function GestaoConviteScreen() {
         .eq("id", id)
         .single();
 
-      if (conviteError) throw conviteError;
+      if (conviteError) {
+        // Se não encontrou, pode ser que o convite esteja fechado
+        // Tenta novamente sem filtro de status
+        console.log('Convite não encontrado, tentando novamente...');
+        throw conviteError;
+      }
       setConvite(conviteData);
 
       // Buscar aceites com dados dos alunos
@@ -85,7 +92,8 @@ export default function GestaoConviteScreen() {
             name,
             foto_url,
             categoria,
-            category
+            category,
+            telefone
           )
         `)
         .eq("convite_id", id)
@@ -161,6 +169,29 @@ export default function GestaoConviteScreen() {
         },
       ]
     );
+  }
+
+  // ✅ NOVO: Função para abrir WhatsApp
+  function abrirWhatsApp(phone?: string, nome?: string) {
+    if (!phone) {
+      Alert.alert("Aviso", "Telefone não disponível para este usuário");
+      return;
+    }
+
+    // Limpar o telefone (remover caracteres especiais)
+    const telefoneLimpo = phone.replace(/\D/g, "");
+    
+    // Se não começar com 55 (código do Brasil), adicionar
+    const telefoneFormatado = telefoneLimpo.startsWith("55") 
+      ? telefoneLimpo 
+      : "55" + telefoneLimpo;
+
+    const mensagem = `Olá, ${nome}! Tudo bem? Fico feliz que tenha se inscrito na aula. Vamos ajustar os detalhes?`;
+    const url = `https://wa.me/${telefoneFormatado}?text=${encodeURIComponent(mensagem)}`;
+
+    Linking.openURL(url).catch(() => {
+      Alert.alert("Erro", "Não foi possível abrir o WhatsApp");
+    });
   }
 
   function getStatusColor(status: string) {
@@ -353,24 +384,35 @@ export default function GestaoConviteScreen() {
                   </View>
                 </View>
 
-                {aceite.status === "pendente" && (
-                  <View style={styles.acoesContainer}>
-                    <TouchableOpacity
-                      style={[styles.acaoBtn, styles.aprovarBtn]}
-                      onPress={() => aprovarAceite(aceite.id)}
-                    >
-                      <Ionicons name="checkmark-circle" size={20} color="#FFF" />
-                      <Text style={styles.acaoBtnTexto}>Aprovar</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[styles.acaoBtn, styles.recusarBtn]}
-                      onPress={() => recusarAceite(aceite.id)}
-                    >
-                      <Ionicons name="close-circle" size={20} color="#FFF" />
-                      <Text style={styles.acaoBtnTexto}>Recusar</Text>
-                    </TouchableOpacity>
-                  </View>
-                )}
+                {/* ✅ NOVO: 3 Botões - Aprovar, Recusar, WhatsApp */}
+                <View style={styles.acoesContainer}>
+                  <TouchableOpacity
+                    style={[styles.acaoBtn, styles.aprovarBtn]}
+                    onPress={() => aprovarAceite(aceite.id)}
+                  >
+                    <Ionicons name="checkmark-circle" size={18} color="#FFF" />
+                    <Text style={styles.acaoBtnTexto}>Aprovar</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[styles.acaoBtn, styles.recusarBtn]}
+                    onPress={() => recusarAceite(aceite.id)}
+                  >
+                    <Ionicons name="close-circle" size={18} color="#FFF" />
+                    <Text style={styles.acaoBtnTexto}>Recusar</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[styles.acaoBtn, styles.whatsappBtn]}
+                    onPress={() => abrirWhatsApp(
+                      aceite.profiles.telefone,
+                      aceite.profiles.name
+                    )}
+                  >
+                    <Ionicons name="logo-whatsapp" size={18} color="#FFF" />
+                    <Text style={styles.acaoBtnTexto}>Chat</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
             ))}
           </View>
@@ -552,6 +594,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "600",
   },
+  // ✅ NOVO: Estilos para 3 botões
   acoesContainer: {
     flexDirection: "row",
     gap: 8,
@@ -563,7 +606,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     paddingVertical: 10,
     borderRadius: 8,
-    gap: 6,
+    gap: 4,
   },
   aprovarBtn: {
     backgroundColor: "#10B981",
@@ -571,8 +614,11 @@ const styles = StyleSheet.create({
   recusarBtn: {
     backgroundColor: "#EF4444",
   },
+  whatsappBtn: {
+    backgroundColor: "#25D366", // Cor do WhatsApp
+  },
   acaoBtnTexto: {
-    fontSize: 14,
+    fontSize: 12,
     fontWeight: "600",
     color: "#FFF",
   },

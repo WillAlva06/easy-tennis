@@ -69,7 +69,7 @@ export default function LevelUpModal({
     if (nivel === 15) return "Você está evoluindo rápido! 🌟";
     if (nivel === 20) return "Jogador dedicado! 🔥";
     if (nivel === 25) return "Um quarto do caminho! ⭐";
-    if (nivel === 30) return "Veterano do Easy Tennis! 💎";
+    if (nivel === 30) return "Veterano do +Tennis! 💎";
     if (nivel === 40) return "Quase lá! Continue firme! 👑";
     if (nivel === 50) return "MASTER LEVEL! Você é incrível! 🏅";
     return "Continue jogando e evoluindo! 🚀";

@@ -1,38 +1,18 @@
-// app/empresa/professor/comprar-pacotes.tsx
-// Tela de compra de pacotes de convites para professores
-
+// app/empresa/professor/comprar-pacotes.tsx — CORRIGIDO
 import React, { useState, useEffect } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Alert, ActivityIndicator, ScrollView } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Alert, ActivityIndicator, ScrollView, Linking } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/context/AuthContext';
 import AppHeader from '@/components/AppHeader';
 
-const PACOTES = [
-  { 
-    id: 1, 
-    quantidade: 10, 
-    preco: 7.90, 
-    economia: 0,
-    descricao: 'Pacote Básico'
-  },
-  { 
-    id: 2, 
-    quantidade: 25, 
-    preco: 14.90, 
-    economia: 25,
-    descricao: 'Pacote Popular',
-    popular: true
-  },
-  { 
-    id: 3, 
-    quantidade: 50, 
-    preco: 24.90, 
-    economia: 37,
-    descricao: 'Pacote Premium'
-  },
-];
+const PACOTE = {
+  id: 'pacote-10',
+  quantidade: 10,
+  valor: 7.90,
+  descricao: '+10 Convites Extras',
+};
 
 export default function ComprarPacotesProfessorScreen() {
   const router = useRouter();
@@ -40,402 +20,287 @@ export default function ComprarPacotesProfessorScreen() {
   const [saldo, setSaldo] = useState(0);
   const [loading, setLoading] = useState(true);
   const [comprando, setComprando] = useState(false);
-  const [isPremium, setIsPremium] = useState(false);
 
   useEffect(() => {
-    verificarPlanoECarregarSaldo();
-  }, []);
+    if (user) {
+      carregarSaldo();
+    } else {
+      setLoading(false);
+    }
+  }, [user]);
 
-  async function verificarPlanoECarregarSaldo() {
+  async function carregarSaldo() {
     try {
       setLoading(true);
 
-      // Verificar se é Premium
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('plan_type')
-        .eq('id', user?.id)
+      const hoje = new Date();
+      const mes = hoje.getMonth() + 1;
+      const ano = hoje.getFullYear();
+
+      const { data: limite } = await supabase
+        .from('professor_convites_limite')
+        .select('convites_aula_usados, convites_avulsos')
+        .eq('professor_id', user?.id)
+        .eq('mes', mes)
+        .eq('ano', ano)
         .single();
 
-      const premium = profile?.plan_type === 'premium';
-      setIsPremium(premium);
-
-      if (!premium) {
-        Alert.alert(
-          'Plano Premium Necessário',
-          'Você precisa ser Premium para comprar pacotes extras de convites.',
-          [
-            { text: 'OK', onPress: () => router.back() },
-            { text: 'Ver Premium', onPress: () => router.push('/premium') }
-          ]
-        );
-        return;
-      }
-
-      // Carregar saldo
-      await carregarSaldo();
+      setSaldo(limite?.convites_avulsos || 0);
     } catch (error) {
-      Alert.alert('Erro', 'Não foi possível verificar seu plano');
+      console.error('Erro ao carregar saldo:', error);
     } finally {
       setLoading(false);
     }
   }
 
-  async function carregarSaldo() {
-    try {
-      const { data, error } = await supabase.rpc('verificar_saldo_pacotes', {
-        p_usuario_id: user?.id,
-        p_tipo: 'convites'
-      });
+  async function handleComprar() {
+    if (!user) return;
 
-      if (error) throw error;
-      setSaldo(data || 10); // 10 é o saldo mensal padrão para Premium
-    } catch (error) {
-    }
-  }
-
-  async function handleComprar(pacote: typeof PACOTES[0]) {
     Alert.alert(
-      'Confirmar compra',
-      `Comprar pacote de ${pacote.quantidade} convites por R$ ${pacote.preco.toFixed(2)}?`,
+      `Comprar ${PACOTE.descricao}`,
+      `Deseja comprar ${PACOTE.quantidade} convites por R$ ${PACOTE.valor.toFixed(2)}?`,
       [
         { text: 'Cancelar', style: 'cancel' },
-        { text: 'Comprar', onPress: () => processarCompra(pacote) }
+        {
+          text: 'Confirmar',
+          onPress: async () => {
+            setComprando(true);
+            try {
+              const { data: paymentData, error: paymentError } = await supabase.functions.invoke(
+                'create-payment',
+                {
+                  body: {
+                    usuario_id: user.id,
+                    tipo: 'convites',
+                    quantidade: PACOTE.quantidade,
+                    valor: PACOTE.valor,
+                    descricao: PACOTE.descricao,
+                  },
+                }
+              );
+
+              if (paymentError || !paymentData?.payment_url) {
+                throw new Error('Erro ao gerar link de pagamento');
+              }
+
+              // Abrir link de pagamento
+              await Linking.openURL(paymentData.payment_url);
+
+              // Recarregar saldo após 3 segundos
+              setTimeout(() => {
+                carregarSaldo();
+              }, 3000);
+
+              Alert.alert(
+                'Pagamento Iniciado',
+                'Complete o pagamento no Mercado Pago. Seu saldo será atualizado automaticamente.',
+                [{ text: 'OK' }]
+              );
+            } catch (error: any) {
+              Alert.alert('Erro', error.message || 'Erro ao processar compra');
+            } finally {
+              setComprando(false);
+            }
+          },
+        },
       ]
     );
-  }
-
-  async function processarCompra(pacote: typeof PACOTES[0]) {
-    setComprando(true);
-    try {
-      // Aqui você integraria com o sistema de pagamento (Mercado Pago, Stripe, etc)
-      // Por enquanto, vamos simular a compra para testes
-      
-      const { data, error } = await supabase.rpc('adicionar_pacote', {
-        p_usuario_id: user?.id,
-        p_tipo: 'convites',
-        p_quantidade: pacote.quantidade,
-        p_valor_pago: pacote.preco,
-        p_dias_validade: null // Sem expiração
-      });
-
-      if (error) throw error;
-
-      Alert.alert(
-        'Sucesso!', 
-        `Pacote de ${pacote.quantidade} convites adicionado ao seu saldo!`,
-        [{ text: 'OK', onPress: () => carregarSaldo() }]
-      );
-    } catch (error) {
-      Alert.alert('Erro', 'Não foi possível processar a compra. Tente novamente.');
-    } finally {
-      setComprando(false);
-    }
   }
 
   if (loading) {
     return (
       <View style={styles.container}>
-        <AppHeader title="Carregando..." showBackButton />
+        <AppHeader title="Comprar Convites" showBack />
         <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color="#6200ee" />
+          <ActivityIndicator size="large" color="#6D4AFF" />
         </View>
       </View>
     );
   }
 
-  if (!isPremium) {
-    return null; // O alerta já foi exibido
-  }
-
   return (
     <View style={styles.container}>
-      <AppHeader title="Comprar Pacotes" showBackButton />
-      
+      <AppHeader title="Comprar Convites" showBack />
+
       <ScrollView style={styles.scrollView} showsVerticalScrollIndicator={false}>
-        {/* Saldo Atual */}
-        <View style={styles.saldoContainer}>
-          <Ionicons name="mail-outline" size={40} color="#6200ee" />
-          <Text style={styles.saldoLabel}>Saldo atual de convites:</Text>
-          <Text style={styles.saldoValor}>{saldo}</Text>
-          <Text style={styles.saldoInfo}>
-            Você tem 10 convites/mês incluídos no Premium
-          </Text>
-        </View>
-
-        {/* Informações */}
-        <View style={styles.infoCard}>
-          <Ionicons name="information-circle" size={24} color="#6200ee" />
-          <View style={styles.infoTextContainer}>
-            <Text style={styles.infoTitle}>Como funciona?</Text>
-            <Text style={styles.infoText}>
-              • Seu plano Premium inclui 10 convites por mês{'\n'}
-              • Envie convites para alunos agendarem aulas{'\n'}
-              • Compre pacotes extras quando precisar{'\n'}
-              • Pacotes extras não expiram
-            </Text>
+        <View style={styles.content}>
+          {/* Saldo Atual */}
+          <View style={styles.saldoCard}>
+            <View style={styles.saldoIcone}>
+              <Ionicons name="mail-outline" size={32} color="#6D4AFF" />
+            </View>
+            <View style={styles.saldoTexto}>
+              <Text style={styles.saldoLabel}>Saldo de Convites Avulsos</Text>
+              <Text style={styles.saldoValor}>{saldo} convites</Text>
+            </View>
           </View>
-        </View>
 
-        {/* Título dos Pacotes */}
-        <Text style={styles.sectionTitle}>Pacotes Disponíveis</Text>
+          {/* Info */}
+          <View style={styles.infoCard}>
+            <Ionicons name="information-circle-outline" size={20} color="#6D4AFF" />
+            <View style={styles.infoTexto}>
+              <Text style={styles.infoTitulo}>Como funciona</Text>
+              <Text style={styles.infoDesc}>
+                Compre convites extras para usar quando seus convites mensais acabarem. Não expiram!
+              </Text>
+            </View>
+          </View>
 
-        {/* Pacotes */}
-        <View style={styles.pacotesContainer}>
-          {PACOTES.map((pacote) => (
-            <View
-              key={pacote.id}
-              style={[
-                styles.pacoteCard,
-                pacote.popular && styles.pacoteCardPopular
-              ]}
-            >
-              {pacote.economia > 0 && (
-                <View style={styles.economiaTag}>
-                  <Text style={styles.economiaText}>-{pacote.economia}%</Text>
+          {/* Pacote */}
+          <View style={styles.pacotesContainer}>
+            <Text style={styles.pacotesTitulo}>Compre convites extras</Text>
+
+            <View style={styles.pacoteCard}>
+              <View style={styles.pacoteHeader}>
+                <View>
+                  <Text style={styles.pacoteQuantidade}>+{PACOTE.quantidade}</Text>
+                  <Text style={styles.pacoteLabel}>convites</Text>
                 </View>
-              )}
-
-              {pacote.popular && (
-                <View style={styles.popularTag}>
-                  <Ionicons name="star" size={12} color="#FFD700" />
-                  <Text style={styles.popularText}>MAIS VENDIDO</Text>
+                <View style={styles.pacotePreco}>
+                  <Text style={styles.pacoteValor}>R$ {PACOTE.valor.toFixed(2)}</Text>
                 </View>
-              )}
-              
-              <Text style={styles.pacoteDescricao}>{pacote.descricao}</Text>
-              <Text style={styles.pacoteQuantidade}>+{pacote.quantidade}</Text>
-              <Text style={styles.pacoteLabel}>convites extras</Text>
-              
-              <View style={styles.precoContainer}>
-                <Text style={styles.precoLabel}>R$</Text>
-                <Text style={styles.precoValor}>{pacote.preco.toFixed(2)}</Text>
               </View>
 
-              {pacote.economia > 0 && (
-                <Text style={styles.economiaInfo}>
-                  Economize {pacote.economia}%
-                </Text>
-              )}
-              
+              <Text style={styles.pacoteDescricao}>{PACOTE.descricao}</Text>
+
               <TouchableOpacity
                 style={[
-                  styles.comprarButton,
-                  pacote.popular && styles.comprarButtonPopular
+                  styles.pacoteBotao,
+                  comprando && styles.pacoteBotaoDisabled,
                 ]}
-                onPress={() => handleComprar(pacote)}
+                onPress={handleComprar}
                 disabled={comprando}
               >
                 {comprando ? (
-                  <ActivityIndicator color="#fff" size="small" />
+                  <ActivityIndicator size="small" color="#FFF" />
                 ) : (
                   <>
-                    <Ionicons name="cart" size={20} color="#fff" />
-                    <Text style={styles.comprarButtonText}>Comprar</Text>
+                    <Ionicons name="cart-outline" size={16} color="#FFF" />
+                    <Text style={styles.pacoteBotaoTexto}>Comprar</Text>
                   </>
                 )}
               </TouchableOpacity>
             </View>
-          ))}
-        </View>
+          </View>
 
-        {/* Rodapé */}
-        <View style={styles.footer}>
-          <Ionicons name="shield-checkmark" size={20} color="#10B981" />
-          <Text style={styles.footerText}>
-            Pagamento 100% seguro via Mercado Pago
-          </Text>
-        </View>
+          {/* FAQ */}
+          <View style={styles.faqContainer}>
+            <Text style={styles.faqTitulo}>Dúvidas Frequentes</Text>
 
-        <View style={{ height: 40 }} />
+            <View style={styles.faqItem}>
+              <Text style={styles.faqPergunta}>Os convites expiram?</Text>
+              <Text style={styles.faqResposta}>
+                Não! Os convites avulsos não expiram e podem ser usados quando quiser.
+              </Text>
+            </View>
+
+            <View style={styles.faqItem}>
+              <Text style={styles.faqPergunta}>Como funciona o pagamento?</Text>
+              <Text style={styles.faqResposta}>
+                Você será direcionado para o Mercado Pago. Após confirmar o pagamento, seus convites serão adicionados automaticamente.
+              </Text>
+            </View>
+
+            <View style={styles.faqItem}>
+              <Text style={styles.faqPergunta}>Preciso de mais convites?</Text>
+              <Text style={styles.faqResposta}>
+                Você pode comprar quantas vezes quiser. Não há limite de compras!
+              </Text>
+            </View>
+          </View>
+        </View>
       </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#f5f5f5',
+  container: { flex: 1, backgroundColor: '#F9FAFB' },
+  scrollView: { flex: 1 },
+  content: { padding: 16, gap: 20, paddingBottom: 40 },
+  loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+
+  saldoCard: {
+    flexDirection: 'row',
+    backgroundColor: '#FFF',
+    borderRadius: 14,
+    padding: 16,
+    gap: 12,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
   },
-  scrollView: {
-    flex: 1,
-  },
-  loadingContainer: {
-    flex: 1,
+  saldoIcone: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: 'rgba(109, 74, 255, 0.1)',
     justifyContent: 'center',
     alignItems: 'center',
   },
-  saldoContainer: {
-    backgroundColor: '#fff',
-    padding: 24,
-    alignItems: 'center',
-    marginBottom: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: '#e0e0e0',
-  },
-  saldoLabel: {
-    fontSize: 16,
-    color: '#666',
-    marginTop: 12,
-  },
-  saldoValor: {
-    fontSize: 48,
-    fontWeight: 'bold',
-    color: '#6200ee',
-    marginTop: 4,
-  },
-  saldoInfo: {
-    fontSize: 13,
-    color: '#999',
-    marginTop: 8,
-    textAlign: 'center',
-  },
+  saldoTexto: { flex: 1 },
+  saldoLabel: { fontSize: 12, color: '#6B7280', fontWeight: '500' },
+  saldoValor: { fontSize: 18, fontWeight: '700', color: '#1F2937', marginTop: 2 },
+
   infoCard: {
-    backgroundColor: '#EEF2FF',
     flexDirection: 'row',
-    padding: 16,
-    marginHorizontal: 16,
-    marginBottom: 24,
+    backgroundColor: '#EEF2FF',
     borderRadius: 12,
+    padding: 14,
+    gap: 12,
+    alignItems: 'flex-start',
+  },
+  infoTexto: { flex: 1 },
+  infoTitulo: { fontSize: 13, fontWeight: '700', color: '#6D4AFF', marginBottom: 2 },
+  infoDesc: { fontSize: 12, color: '#6B7280', lineHeight: 16 },
+
+  pacotesContainer: { gap: 12 },
+  pacotesTitulo: { fontSize: 16, fontWeight: '700', color: '#1F2937' },
+
+  pacoteCard: {
+    backgroundColor: '#FFF',
+    borderRadius: 14,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
     gap: 12,
   },
-  infoTextContainer: {
-    flex: 1,
-  },
-  infoTitle: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: '#6200ee',
-    marginBottom: 8,
-  },
-  infoText: {
-    fontSize: 14,
-    color: '#666',
-    lineHeight: 20,
-  },
-  sectionTitle: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: '#333',
-    marginHorizontal: 16,
-    marginBottom: 16,
-  },
-  pacotesContainer: {
-    paddingHorizontal: 16,
-    gap: 16,
-  },
-  pacoteCard: {
-    backgroundColor: '#fff',
-    borderRadius: 16,
-    padding: 24,
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 3,
-    borderWidth: 2,
-    borderColor: 'transparent',
-  },
-  pacoteCardPopular: {
-    borderColor: '#6200ee',
-    backgroundColor: '#FAFAFA',
-  },
-  economiaTag: {
-    position: 'absolute',
-    top: 12,
-    right: 12,
-    backgroundColor: '#10B981',
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  economiaText: {
-    color: '#fff',
-    fontSize: 12,
-    fontWeight: 'bold',
-  },
-  popularTag: {
+
+  pacoteHeader: {
     flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: '#6200ee',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
-    marginBottom: 12,
-    gap: 4,
   },
-  popularText: {
-    color: '#fff',
-    fontSize: 11,
-    fontWeight: 'bold',
-  },
-  pacoteDescricao: {
-    fontSize: 14,
-    color: '#666',
-    marginBottom: 8,
-  },
-  pacoteQuantidade: {
-    fontSize: 48,
-    fontWeight: 'bold',
-    color: '#6200ee',
-  },
-  pacoteLabel: {
-    fontSize: 16,
-    color: '#666',
-    marginBottom: 16,
-  },
-  precoContainer: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    marginBottom: 8,
-  },
-  precoLabel: {
-    fontSize: 20,
-    color: '#333',
-    marginTop: 4,
-  },
-  precoValor: {
-    fontSize: 32,
-    fontWeight: 'bold',
-    color: '#333',
-  },
-  economiaInfo: {
-    fontSize: 13,
-    color: '#10B981',
-    fontWeight: '600',
-    marginBottom: 16,
-  },
-  comprarButton: {
-    backgroundColor: '#6200ee',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 12,
-    paddingVertical: 14,
-    paddingHorizontal: 32,
-    width: '100%',
-    gap: 8,
-  },
-  comprarButtonPopular: {
-    backgroundColor: '#5A00D6',
-  },
-  comprarButtonText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
-  footer: {
+  pacoteQuantidade: { fontSize: 20, fontWeight: '800', color: '#6D4AFF' },
+  pacoteLabel: { fontSize: 12, color: '#6B7280', marginTop: 2 },
+  pacotePreco: { alignItems: 'flex-end' },
+  pacoteValor: { fontSize: 16, fontWeight: '700', color: '#1F2937' },
+
+  pacoteDescricao: { fontSize: 13, color: '#6B7280' },
+
+  pacoteBotao: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    marginTop: 24,
-    paddingHorizontal: 16,
+    backgroundColor: '#6D4AFF',
+    paddingVertical: 12,
+    borderRadius: 10,
   },
-  footerText: {
-    fontSize: 13,
-    color: '#666',
+  pacoteBotaoDisabled: { opacity: 0.6 },
+  pacoteBotaoTexto: { color: '#FFF', fontSize: 14, fontWeight: '700' },
+
+  faqContainer: { gap: 12, marginTop: 8 },
+  faqTitulo: { fontSize: 16, fontWeight: '700', color: '#1F2937' },
+
+  faqItem: {
+    backgroundColor: '#FFF',
+    borderRadius: 12,
+    padding: 14,
+    gap: 6,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
   },
+  faqPergunta: { fontSize: 13, fontWeight: '700', color: '#1F2937' },
+  faqResposta: { fontSize: 12, color: '#6B7280', lineHeight: 16 },
 });

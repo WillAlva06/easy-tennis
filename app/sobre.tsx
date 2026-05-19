@@ -21,7 +21,7 @@ export default function SobreScreen() {
         {/* Logo */}
         <Image source={require("../assets/logo.png")} style={styles.logo} resizeMode="contain" />
 
-        <Text style={styles.appName}>Easy Tennis</Text>
+        <Text style={styles.appName}>+Tennis</Text>
         <Text style={styles.tagline}>Conectando tenistas, elevando o jogo! 🎾</Text>
 
         {/* Versão */}
@@ -32,9 +32,9 @@ export default function SobreScreen() {
 
         {/* Descrição */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>O que é o Easy Tennis?</Text>
+          <Text style={styles.sectionTitle}>O que é o +Tennis?</Text>
           <Text style={styles.sectionText}>
-            O Easy Tennis é a plataforma completa para tenistas de todos os níveis. Conecte-se com
+            O +Tennis é a plataforma completa para tenistas de todos os níveis. Conecte-se com
             outros jogadores, marque amistosos, participe de torneios, acompanhe seu ranking ELO e
             muito mais!
           </Text>
@@ -108,7 +108,7 @@ export default function SobreScreen() {
         {/* Créditos */}
         <View style={styles.footer}>
           <Text style={styles.footerText}>Desenvolvido com ❤️ para a comunidade de tênis</Text>
-          <Text style={styles.footerText}>© 2025 Easy Tennis Tecnologia Ltda.</Text>
+          <Text style={styles.footerText}>© 2026 +Tennis Tecnologia Ltda.</Text>
         </View>
 
         <View style={{ height: 40 }} />

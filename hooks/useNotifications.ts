@@ -6,11 +6,14 @@ import { supabase } from "../lib/supabase";
 import { useAuth } from "../context/AuthContext";
 
 // Configurar comportamento padrão das notificações
+// ✅ CORRIGIDO: adicionados shouldShowBanner e shouldShowList (obrigatórios na versão atual do expo-notifications)
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
     shouldShowAlert: true,
     shouldPlaySound: true,
     shouldSetBadge: true,
+    shouldShowBanner: true,
+    shouldShowList: true,
   }),
 });
 
@@ -18,8 +21,10 @@ export function useNotifications() {
   const { user } = useAuth();
   const [expoPushToken, setExpoPushToken] = useState<string | null>(null);
   const [notification, setNotification] = useState<Notifications.Notification | null>(null);
-  const notificationListener = useRef<Notifications.Subscription>();
-  const responseListener = useRef<Notifications.Subscription>();
+
+  // ✅ CORRIGIDO: useRef requer valor inicial (undefined)
+  const notificationListener = useRef<Notifications.Subscription | undefined>(undefined);
+  const responseListener = useRef<Notifications.Subscription | undefined>(undefined);
 
   useEffect(() => {
     registerForPushNotificationsAsync().then((token) => {
@@ -43,11 +48,12 @@ export function useNotifications() {
     });
 
     return () => {
+      // ✅ CORRIGIDO: removeNotificationSubscription foi removido — usar .remove() diretamente na subscription
       if (notificationListener.current) {
-        Notifications.removeNotificationSubscription(notificationListener.current);
+        notificationListener.current.remove();
       }
       if (responseListener.current) {
-        Notifications.removeNotificationSubscription(responseListener.current);
+        responseListener.current.remove();
       }
     };
   }, [user]);
@@ -56,13 +62,14 @@ export function useNotifications() {
     if (!user?.id) return;
 
     try {
-      const deviceType = Platform.OS === "ios" ? "ios" : Platform.OS === "android" ? "android" : "web";
+      const platform = Platform.OS === "ios" ? "ios" : Platform.OS === "android" ? "android" : "web";
       const deviceName = Device.deviceName || "Unknown Device";
 
+      // ✅ CORRIGIDO: era "device_type", agora usa "platform" (nome correto da coluna na tabela push_tokens)
       const { error } = await supabase.from("push_tokens").upsert({
         user_id: user.id,
         token,
-        device_type: deviceType,
+        platform,
         device_name: deviceName,
         last_used_at: new Date().toISOString(),
       });
@@ -84,7 +91,6 @@ export function useNotifications() {
     } else if (data?.type === "aula") {
       // router.push(`/aulas/${data.aulaId}`);
     }
-    // Adicionar mais tipos conforme necessário
   }
 
   return {
@@ -139,13 +145,14 @@ export async function sendLocalNotification(title: string, body: string, data?: 
       title,
       body,
       data,
-      sound: true,
+      sound: "default",
     },
-    trigger: null, // Enviar imediatamente
+    trigger: null,
   });
 }
 
 // Função para agendar notificação
+// ✅ CORRIGIDO: trigger agora usa o formato correto com "type" obrigatório
 export async function scheduleNotification(
   title: string,
   body: string,
@@ -157,11 +164,17 @@ export async function scheduleNotification(
       title,
       body,
       data,
-      sound: true,
+      sound: "default",
     },
     trigger:
       typeof trigger === "number"
-        ? { seconds: trigger }
-        : { date: trigger },
+        ? {
+            type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+            seconds: trigger,
+          }
+        : {
+            type: Notifications.SchedulableTriggerInputTypes.DATE,
+            date: trigger,
+          },
   });
 }

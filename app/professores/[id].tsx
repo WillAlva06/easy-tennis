@@ -1,6 +1,5 @@
 // app/professores/[id].tsx
-// Página de Detalhes do Professor - ESTILO NUTRICIONISTA
-// 🆕 VERSÃO CORRIGIDA - Melhor tratamento de imagens
+// Página de Detalhes do Professor
 
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -50,7 +49,6 @@ export default function ProfessorDetalhesScreen() {
     try {
       setLoading(true);
 
-      // Buscar dados do professor
       const { data: profileData, error: profileError } = await supabase
         .from("profiles")
         .select("*")
@@ -59,12 +57,10 @@ export default function ProfessorDetalhesScreen() {
 
       if (profileError) throw profileError;
 
-      // Buscar áreas de atuação
-      const { data: areasData, error: areasError } = await supabase
+      const { data: areasData } = await supabase
         .from("professor_areas_atuacao")
         .select("localizacao")
         .eq("professor_id", id);
-
 
       setProfessor({
         id: profileData.id,
@@ -81,6 +77,9 @@ export default function ProfessorDetalhesScreen() {
         cbt: profileData.professor_cbt,
       });
       setPlanType(profileData.plan_type);
+
+      // ✅ NOVO: Registrar visualização
+      registrarVisualizacao(profileData.id);
     } catch (error) {
       Alert.alert("Erro", "Não foi possível carregar os detalhes do professor.");
     } finally {
@@ -88,10 +87,41 @@ export default function ProfessorDetalhesScreen() {
     }
   }
 
+  // ✅ NOVO: Função para registrar visualização (máx 3 por dia)
+  async function registrarVisualizacao(professorId: string) {
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      
+      if (!user) return;
+      
+      // Contar visualizações de hoje
+      const hoje = new Date();
+      const inicioHoje = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate());
+      const { count } = await supabase
+        .from("perfil_visualizacoes")
+        .select("id", { count: "exact", head: true })
+        .eq("perfil_id", professorId)
+        .eq("usuario_id", user.id)
+        .gte("visualizado_em", inicioHoje.toISOString());
+      
+      // Inserir apenas se não atingiu o limite de 3
+      if ((count || 0) < 3) {
+        await supabase
+          .from("perfil_visualizacoes")
+          .insert({
+            perfil_id: professorId,
+            usuario_id: user.id,
+          });
+      }
+    } catch (error) {
+      console.warn("Erro ao registrar visualização:", error);
+    }
+  }
+
   function openWhatsApp() {
     if (!professor?.whatsapp) return;
     const cleaned = professor.whatsapp.replace(/\D/g, "");
-    const message = `Olá ${professor.nome}! Vi seu perfil no Easy Tennis e gostaria de agendar uma aula.`;
+    const message = `Olá, ${professor.nome}! Vi seu perfil no +Tennis e gostaria de agendar uma aula.`;
     const url = `https://wa.me/55${cleaned}?text=${encodeURIComponent(message)}`;
     Linking.openURL(url);
   }
@@ -127,29 +157,24 @@ export default function ProfessorDetalhesScreen() {
     );
   }
 
-  // 🆕 Normalizar URL da imagem
   const urlNormalizada = normalizeImageUrl(professor.foto_url);
 
   return (
     <View style={styles.container}>
       <AppHeader title="Professor de Tênis" showBack={true} showNotifications={false} />
 
-      <ScrollView 
-        style={styles.scrollView} 
+      <ScrollView
+        style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* HEADER - Foto + Nome + Rating */}
+        {/* HEADER - Foto + Nome + Badge Premium */}
         <View style={styles.headerSection}>
           {urlNormalizada ? (
             <Image
               source={{ uri: urlNormalizada }}
               style={styles.profilePhoto}
               resizeMode="cover"
-              onError={(e) => {
-              }}
-              onLoad={() => {
-              }}
             />
           ) : (
             <View style={[styles.profilePhoto, styles.photoPlaceholder]}>
@@ -157,30 +182,19 @@ export default function ProfessorDetalhesScreen() {
             </View>
           )}
 
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Text style={styles.professorName}>{professor.nome}</Text>
-            {planType === 'premium' && (
-              <View style={styles.premiumBadgeHeader}>
-                <Ionicons name="star" size={14} color="#FFD700" />
-                <Text style={styles.premiumBadgeHeaderText}>Premium</Text>
-              </View>
-            )}
-          </View>
+          <Text style={styles.professorName}>{professor.nome}</Text>
 
-          {/* Rating */}
-          <View style={styles.ratingRow}>
-            <View style={styles.stars}>
-              {[1, 2, 3, 4, 5].map((star) => (
-                <Ionicons key={star} name="star" size={18} color="#FFA500" />
-              ))}
+          {planType === 'premium' && (
+            <View style={styles.premiumBadgeHeader}>
+              <Ionicons name="tennisball" size={13} color="#FFFFFF" />
+              <Text style={styles.premiumBadgeHeaderText}>Premium</Text>
             </View>
-            <Text style={styles.ratingText}>Novo</Text>
-          </View>
+          )}
         </View>
 
         {/* SOBRE O PROFISSIONAL */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>👨‍🏫 Sobre o Profissional</Text>
+          <Text style={styles.sectionTitle}>Sobre o Profissional</Text>
           <View style={styles.card}>
             <Text style={styles.bioText}>
               {professor.bio || "Experiente com adultos e diversos níveis!"}
@@ -188,14 +202,14 @@ export default function ProfessorDetalhesScreen() {
           </View>
         </View>
 
-        {/* CATEGORIAS QUE ENSINA - GRID 2x2 */}
+        {/* CATEGORIAS QUE ENSINA */}
         {professor.categorias.length > 0 && (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>🎾 Categorias que Ensina</Text>
+            <Text style={styles.sectionTitle}>Categorias que Ensina</Text>
             <View style={styles.categoriasGrid}>
               {professor.categorias.map((cat, index) => (
                 <View key={index} style={styles.categoriaCard}>
-                  <Text style={styles.tennisBall}>🎾</Text>
+                  <Ionicons name="tennisball" size={24} color="#6D4AFF" style={{ marginBottom: 6 }} />
                   <Text style={styles.categoriaText}>{cat}</Text>
                 </View>
               ))}
@@ -206,7 +220,7 @@ export default function ProfessorDetalhesScreen() {
         {/* ÁREAS DE ATUAÇÃO */}
         {professor.areas_atuacao.length > 0 && (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>📍 Áreas de Atuação</Text>
+            <Text style={styles.sectionTitle}>Áreas de Atuação</Text>
             <View style={styles.card}>
               {professor.areas_atuacao.map((area, index) => (
                 <View key={index} style={styles.areaRow}>
@@ -220,7 +234,7 @@ export default function ProfessorDetalhesScreen() {
 
         {/* LOCALIZAÇÃO E CONTATO */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>📍 Localização e Contato</Text>
+          <Text style={styles.sectionTitle}>Localização e Contato</Text>
           <View style={styles.card}>
             <View style={styles.infoRow}>
               <Ionicons name="location" size={24} color="#6D4AFF" />
@@ -229,7 +243,6 @@ export default function ProfessorDetalhesScreen() {
               </Text>
             </View>
 
-            {/* WhatsApp - Apenas Premium */}
             {planType === 'premium' && professor.whatsapp && (
               <View style={styles.infoRow}>
                 <Ionicons name="logo-whatsapp" size={24} color="#6D4AFF" />
@@ -239,7 +252,7 @@ export default function ProfessorDetalhesScreen() {
 
             {planType !== 'premium' && (
               <View style={styles.premiumBanner}>
-                <Ionicons name="lock-closed" size={16} color="#FFD700" />
+                <Ionicons name="lock-closed" size={16} color="#B8860B" />
                 <Text style={styles.premiumText}>
                   Contato disponível no plano Premium
                 </Text>
@@ -250,7 +263,7 @@ export default function ProfessorDetalhesScreen() {
 
         {/* DIFERENCIAIS */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>✨ Diferenciais</Text>
+          <Text style={styles.sectionTitle}>Diferenciais</Text>
           <View style={styles.card}>
             {professor.preco_hora && (
               <View style={styles.diferencialRow}>
@@ -285,13 +298,12 @@ export default function ProfessorDetalhesScreen() {
           </View>
         </View>
 
-        {/* Espaço para o botão fixo */}
         <View style={{ height: 100 }} />
       </ScrollView>
 
       {/* BOTÃO FIXO - AGENDAR AULA */}
       <View style={styles.bottomButton}>
-        <TouchableOpacity 
+        <TouchableOpacity
           style={styles.agendarButton}
           onPress={handleAgendarAula}
           activeOpacity={0.8}
@@ -331,13 +343,11 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingBottom: 20,
   },
-
-  // HEADER
   headerSection: {
-    backgroundColor: "#FFFFFF",
     alignItems: "center",
-    paddingVertical: 30,
-    paddingHorizontal: 20,
+    paddingVertical: 24,
+    paddingHorizontal: 16,
+    backgroundColor: "#FFF",
     borderBottomWidth: 1,
     borderBottomColor: "#E5E7EB",
   },
@@ -346,135 +356,118 @@ const styles = StyleSheet.create({
     height: 120,
     borderRadius: 60,
     marginBottom: 16,
+    backgroundColor: "#E5E7EB",
   },
   photoPlaceholder: {
-    backgroundColor: "#F3F4F6",
     justifyContent: "center",
     alignItems: "center",
   },
   professorName: {
     fontSize: 24,
     fontWeight: "700",
-    color: "#111827",
+    color: "#1F2937",
     marginBottom: 8,
   },
-  especialidadesHeader: {
-    alignItems: "center",
-    marginBottom: 12,
-  },
-  especialidadesLabel: {
-    fontSize: 13,
-    color: "#6B7280",
-    marginBottom: 4,
-  },
-  especialidadesText: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: "#6D4AFF",
-  },
-  ratingRow: {
+  premiumBadgeHeader: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    backgroundColor: "#6D4AFF",
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 20,
+    marginTop: 8,
   },
-  stars: {
-    flexDirection: "row",
-    gap: 2,
-  },
-  ratingText: {
-    fontSize: 16,
+  premiumBadgeHeaderText: {
+    fontSize: 12,
     fontWeight: "600",
-    color: "#111827",
+    color: "#FFFFFF",
+    marginLeft: 4,
   },
-
-  // SEÇÕES
   section: {
-    marginTop: 20,
     paddingHorizontal: 16,
+    paddingVertical: 16,
   },
   sectionTitle: {
-    fontSize: 18,
+    fontSize: 16,
     fontWeight: "700",
-    color: "#111827",
+    color: "#1F2937",
     marginBottom: 12,
   },
   card: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: "#FFF",
     borderRadius: 12,
-    padding: 20,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 2,
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+    padding: 16,
   },
   bioText: {
-    fontSize: 15,
-    lineHeight: 22,
+    fontSize: 14,
     color: "#4B5563",
+    lineHeight: 20,
   },
-
-  // CATEGORIAS GRID
   categoriasGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 12,
   },
   categoriaCard: {
-    width: "47%",
-    backgroundColor: "#FFFFFF",
+    width: "48%",
+    backgroundColor: "#FFF",
     borderRadius: 12,
-    padding: 20,
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+    borderLeftWidth: 4,
+    borderLeftColor: "#6D4AFF",
+    padding: 16,
     alignItems: "center",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 2,
-  },
-  tennisBall: {
-    fontSize: 32,
-    marginBottom: 8,
   },
   categoriaText: {
-    fontSize: 14,
+    fontSize: 12,
     fontWeight: "600",
-    color: "#111827",
+    color: "#1F2937",
     textAlign: "center",
   },
-
-  // ÁREAS DE ATUAÇÃO
   areaRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
     marginBottom: 12,
   },
   areaText: {
-    fontSize: 15,
+    fontSize: 14,
     color: "#4B5563",
+    marginLeft: 12,
     flex: 1,
   },
-
-  // LOCALIZAÇÃO E CONTATO
   infoRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
     marginBottom: 16,
   },
   infoText: {
-    fontSize: 15,
+    fontSize: 14,
     color: "#4B5563",
+    marginLeft: 12,
     flex: 1,
   },
-
-  // DIFERENCIAIS
+  premiumBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#FEF3C7",
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginTop: 8,
+  },
+  premiumText: {
+    fontSize: 12,
+    color: "#92400E",
+    marginLeft: 8,
+    flex: 1,
+  },
   diferencialRow: {
     flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 12,
-    marginBottom: 16,
+    alignItems: "center",
+    marginBottom: 12,
   },
   checkCircle: {
     width: 28,
@@ -483,76 +476,34 @@ const styles = StyleSheet.create({
     backgroundColor: "#10B981",
     justifyContent: "center",
     alignItems: "center",
+    marginRight: 12,
   },
   diferencialText: {
-    fontSize: 15,
+    fontSize: 14,
     color: "#4B5563",
     flex: 1,
-    lineHeight: 22,
   },
-
-  // BOTÃO FIXO
   bottomButton: {
-    position: "absolute",
-    bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: "#FFFFFF",
     paddingHorizontal: 16,
     paddingVertical: 12,
+    backgroundColor: "#FFF",
     borderTopWidth: 1,
     borderTopColor: "#E5E7EB",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: -2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 5,
   },
   agendarButton: {
-    backgroundColor: "#6D4AFF",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: 16,
+    backgroundColor: "#6D4AFF",
     borderRadius: 12,
-    gap: 8,
-    shadowColor: "#6D4AFF",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 4,
+    paddingVertical: 14,
+    paddingHorizontal: 20,
+    marginBottom: 14,
   },
   agendarButtonText: {
-    fontSize: 18,
+    fontSize: 16,
     fontWeight: "700",
     color: "#FFFFFF",
-  },
-  premiumBanner: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#FFF9E6",
-    padding: 12,
-    borderRadius: 8,
-    marginTop: 8,
-    gap: 8,
-  },
-  premiumText: {
-    fontSize: 13,
-    color: "#B8860B",
-    flex: 1,
-  },
-  premiumBadgeHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#6D4AFF",
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-    gap: 4,
-  },
-  premiumBadgeHeaderText: {
-    color: "#FFD700",
-    fontSize: 11,
-    fontWeight: "bold",
+    marginLeft: 8,
   },
 });

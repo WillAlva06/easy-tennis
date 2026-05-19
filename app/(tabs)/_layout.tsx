@@ -1,12 +1,19 @@
-// app/(tabs)/_layout.tsx
+// ✅ app/(tabs)/_layout.tsx
+// - Envolve Tabs com DrawerProvider
+// - Garante que useDrawer funciona em todos os componentes
+// - Funciona em iOS e Android
+
 import { Ionicons } from "@expo/vector-icons";
 import { Tabs } from "expo-router";
 import { Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import AppHeader from "../../components/AppHeader";
+import { DrawerProvider, useDrawer } from "../../context/DrawerContext";
 
-export default function TabsLayout() {
+// ✅ Componente interno que usa useDrawer
+function TabsContent() {
   const insets = useSafeAreaInsets();
+  const { openDrawer, closeDrawer } = useDrawer();
   
   const headerConfig: Record<string, { title: string; subtitle: string }> = {
     menu: { title: "Menu +Tennis", subtitle: "Escolha uma categoria" },
@@ -39,7 +46,16 @@ export default function TabsLayout() {
         headerShown: true,
         header: ({ route }) => {
           const h = headerConfig[route.name] || { title: "+Tennis", subtitle: "" };
-          return <AppHeader title={h.title} subtitle={h.subtitle} showBack={false} />;
+          // Passa onPhotoPress APENAS para a página "menu"
+          const isMenuScreen = route.name === "menu";
+          return (
+            <AppHeader 
+              title={h.title} 
+              subtitle={h.subtitle} 
+              showBack={false}
+              onPhotoPress={isMenuScreen ? openDrawer : undefined}
+            />
+          );
         },
         tabBarActiveTintColor: "#6D4AFF",
         tabBarInactiveTintColor: "#999",
@@ -58,6 +74,12 @@ export default function TabsLayout() {
         options={{
           title: "Início",
           tabBarIcon: ({ color }) => <Ionicons name="home-outline" size={22} color={color} />,
+        }}
+        listeners={{
+          tabPress: () => {
+            // Fecha o drawer quando volta para menu
+            closeDrawer();
+          },
         }}
       />
 
@@ -93,5 +115,14 @@ export default function TabsLayout() {
         }}
       />
     </Tabs>
+  );
+}
+
+// ✅ Root component que envolve tudo com DrawerProvider
+export default function TabsLayout() {
+  return (
+    <DrawerProvider>
+      <TabsContent />
+    </DrawerProvider>
   );
 }

@@ -245,7 +245,7 @@ export default function RankingsScreen() {
 
   return (
     <View style={styles.container}>
-      <AppHeader title="Rankings" showBack />
+      <AppHeader title="Rankings" subtitle="Encontre rankings para jogar" showBack={true} showNotifications={true} />
 
       {/* Barra de Busca */}
       <View style={styles.buscaContainer}>
@@ -509,7 +509,7 @@ const styles = StyleSheet.create({
     borderColor: "#7D3CFF",
   },
   ordenacaoButtonText: {
-    fontSize: 13,
+    fontSize: 10,
     fontWeight: "600",
     color: "#6B7280",
   },
@@ -540,7 +540,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#7D3CFF",
   },
   filtroButtonText: {
-    fontSize: 12,
+    fontSize: 10,
     fontWeight: "600",
     color: "#6B7280",
   },

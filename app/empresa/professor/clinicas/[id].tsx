@@ -10,11 +10,13 @@ import {
   Alert,
   ActivityIndicator,
   RefreshControl,
+  Linking,
 } from "react-native";
 import { useLocalSearchParams, router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { supabase } from "@/lib/supabase";
 import AppHeader from "@/components/AppHeader";
+import { LinearGradient } from "expo-linear-gradient";
 
 interface Inscricao {
   id: string;
@@ -27,6 +29,7 @@ interface Inscricao {
     foto_url?: string;
     categoria?: string;
     category?: string;
+    telefone?: string;
   };
 }
 
@@ -82,7 +85,8 @@ export default function VerInscritosClinicaScreen() {
             name,
             foto_url,
             categoria,
-            category
+            category,
+            telefone
           )
         `)
         .eq("clinica_id", id)
@@ -119,7 +123,6 @@ export default function VerInscritosClinicaScreen() {
               .update({ status: "aprovado" })
               .eq("id", inscricaoId)
               .select();
-
 
             if (error) {
               Alert.alert("Erro", `Não foi possível aprovar: ${error.message}`);
@@ -170,21 +173,50 @@ export default function VerInscritosClinicaScreen() {
           text: "Remover",
           style: "destructive",
           onPress: async () => {
-            const { error } = await supabase
-              .from("clinica_inscricoes")
-              .delete()
-              .eq("id", inscricaoId);
+            try {
+              const { error } = await supabase
+                .from("clinica_inscricoes")
+                .delete()
+                .eq("id", inscricaoId);
 
-            if (error) {
-              Alert.alert("Erro", "Não foi possível remover o inscrito");
-            } else {
-              Alert.alert("Sucesso", "Inscrito removido");
-              carregarDados();
+              if (error) {
+                Alert.alert("Erro", `Não foi possível remover: ${error.message}`);
+                console.error("Erro ao deletar:", error);
+              } else {
+                Alert.alert("Sucesso", "Inscrito removido");
+                carregarDados();
+              }
+            } catch (err) {
+              Alert.alert("Erro", "Erro ao remover inscrito");
+              console.error("Erro catch:", err);
             }
           },
         },
       ]
     );
+  }
+
+  // ✅ NOVO: Função para abrir WhatsApp
+  function abrirWhatsApp(phone?: string, nome?: string) {
+    if (!phone) {
+      Alert.alert("Aviso", "Telefone não disponível para este usuário");
+      return;
+    }
+
+    // Limpar o telefone (remover caracteres especiais)
+    const telefoneLimpo = phone.replace(/\D/g, "");
+    
+    // Se não começar com 55 (código do Brasil), adicionar
+    const telefoneFormatado = telefoneLimpo.startsWith("55") 
+      ? telefoneLimpo 
+      : "55" + telefoneLimpo;
+
+    const mensagem = `Olá, ${nome}! Tudo bem? Fico feliz que tenha se inscrito na clínica. Vamos ajustar os detalhes?`;
+    const url = `https://wa.me/${telefoneFormatado}?text=${encodeURIComponent(mensagem)}`;
+
+    Linking.openURL(url).catch(() => {
+      Alert.alert("Erro", "Não foi possível abrir o WhatsApp");
+    });
   }
 
   function getStatusColor(status: string) {
@@ -269,23 +301,50 @@ export default function VerInscritosClinicaScreen() {
           />
         }
       >
-        {/* Info da clínica */}
-        <View style={styles.clinicaInfo}>
-          <View style={styles.infoRow}>
-            <Ionicons name="calendar-outline" size={20} color="#6B7280" />
-            <Text style={styles.infoText}>{formatarData(clinica.data_hora)}</Text>
-          </View>
-          <View style={styles.infoRow}>
-            <Ionicons name="time-outline" size={20} color="#6B7280" />
-            <Text style={styles.infoText}>{clinica.duracao_minutos} minutos</Text>
-          </View>
-          {clinica.localizacao && (
-            <View style={styles.infoRow}>
-              <Ionicons name="location-outline" size={20} color="#6B7280" />
-              <Text style={styles.infoText}>{clinica.localizacao}</Text>
+        {/* Card da Clínica com Gradient */}
+        <LinearGradient
+          colors={["#2a0a65ff", "#6338beff"]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={styles.clinicaCard}
+        >
+          <View style={styles.clinicaHeader}>
+            <Ionicons name="medical" size={32} color="#FFF" />
+            <View style={styles.clinicaInfo}>
+              <Text style={styles.clinicaTitulo}>{clinica.titulo}</Text>
+              <Text style={styles.clinicaSubtitulo}>
+                {new Date(clinica.data_hora).toLocaleDateString("pt-BR")} • {new Date(clinica.data_hora).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
+              </Text>
             </View>
-          )}
-        </View>
+          </View>
+
+          <View style={styles.clinicaDetalhes}>
+            {clinica.localizacao && (
+              <View style={styles.detalheItem}>
+                <Ionicons name="location" size={16} color="#FFF" />
+                <Text style={styles.detalheTexto}>{clinica.localizacao}</Text>
+              </View>
+            )}
+            {clinica.duracao_minutos && (
+              <View style={styles.detalheItem}>
+                <Ionicons name="time" size={16} color="#FFF" />
+                <Text style={styles.detalheTexto}>{clinica.duracao_minutos} min</Text>
+              </View>
+            )}
+            {clinica.preco && (
+              <View style={styles.detalheItem}>
+                <Ionicons name="cash" size={16} color="#FFF" />
+                <Text style={styles.detalheTexto}>R$ {clinica.preco.toFixed(2)}</Text>
+              </View>
+            )}
+          </View>
+
+          <View style={styles.vagasInfo}>
+            <Text style={styles.vagasTexto}>
+              {clinica.vagas_disponiveis} de {clinica.vagas_total} vagas disponíveis
+            </Text>
+          </View>
+        </LinearGradient>
 
         {/* Estatísticas */}
         <View style={styles.statsContainer}>
@@ -303,33 +362,7 @@ export default function VerInscritosClinicaScreen() {
           </View>
         </View>
 
-        {/* Filtros */}
-        <View style={styles.filtrosContainer}>
-          <TouchableOpacity
-            style={[styles.filtroChip, filtroStatus === "todos" && styles.filtroChipAtivo]}
-            onPress={() => setFiltroStatus("todos")}
-          >
-            <Text style={[styles.filtroChipText, filtroStatus === "todos" && styles.filtroChipTextAtivo]}>
-              Todos ({totalInscritos})
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.filtroChip, filtroStatus === "pendente" && styles.filtroChipAtivo]}
-            onPress={() => setFiltroStatus("pendente")}
-          >
-            <Text style={[styles.filtroChipText, filtroStatus === "pendente" && styles.filtroChipTextAtivo]}>
-              Pendentes ({pendentes})
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.filtroChip, filtroStatus === "aprovado" && styles.filtroChipAtivo]}
-            onPress={() => setFiltroStatus("aprovado")}
-          >
-            <Text style={[styles.filtroChipText, filtroStatus === "aprovado" && styles.filtroChipTextAtivo]}>
-              Aprovados ({aprovados})
-            </Text>
-          </TouchableOpacity>
-        </View>
+
 
         {/* Lista de inscritos */}
         {inscricoesFiltradas.length === 0 ? (
@@ -366,34 +399,52 @@ export default function VerInscritosClinicaScreen() {
                   </View>
                 </View>
 
-                {/* Botões de ação */}
+                {/* ✅ 3 Botões - Aprovar, Recusar, WhatsApp */}
                 {inscricao.status === "pendente" && (
-                  <View style={styles.actionsContainer}>
+                  <View style={styles.acoesContainer}>
                     <TouchableOpacity
-                      style={[styles.actionButton, styles.aprovarButton]}
+                      style={[styles.acaoBtn, styles.aprovarBtn]}
                       onPress={() => aprovarInscricao(inscricao.id)}
                     >
-                      <Ionicons name="checkmark-circle-outline" size={20} color="#10B981" />
-                      <Text style={[styles.actionButtonText, { color: "#10B981" }]}>Aprovar</Text>
+                      <Ionicons name="checkmark-circle" size={18} color="#FFF" />
+                      <Text style={styles.acaoBtnTexto}>Aprovar</Text>
                     </TouchableOpacity>
+
                     <TouchableOpacity
-                      style={[styles.actionButton, styles.recusarButton]}
+                      style={[styles.acaoBtn, styles.recusarBtn]}
                       onPress={() => recusarInscricao(inscricao.id)}
                     >
-                      <Ionicons name="close-circle-outline" size={20} color="#EF4444" />
-                      <Text style={[styles.actionButtonText, { color: "#EF4444" }]}>Recusar</Text>
+                      <Ionicons name="close-circle" size={18} color="#FFF" />
+                      <Text style={styles.acaoBtnTexto}>Recusar</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={[styles.acaoBtn, styles.whatsappBtn]}
+                      onPress={() => abrirWhatsApp(inscricao.profiles.telefone, inscricao.profiles.name)}
+                    >
+                      <Ionicons name="logo-whatsapp" size={18} color="#FFF" />
+                      <Text style={styles.acaoBtnTexto}>Chat</Text>
                     </TouchableOpacity>
                   </View>
                 )}
 
                 {inscricao.status === "aprovado" && (
-                  <TouchableOpacity
-                    style={[styles.actionButton, styles.removerButton]}
-                    onPress={() => removerInscricao(inscricao.id)}
-                  >
-                    <Ionicons name="trash-outline" size={20} color="#EF4444" />
-                    <Text style={[styles.actionButtonText, { color: "#EF4444" }]}>Remover</Text>
-                  </TouchableOpacity>
+                  <View style={styles.acoesContainer}>
+                    <TouchableOpacity
+                      style={[styles.acaoBtn, styles.whatsappBtn]}
+                      onPress={() => abrirWhatsApp(inscricao.profiles.telefone, inscricao.profiles.name)}
+                    >
+                      <Ionicons name="logo-whatsapp" size={18} color="#FFF" />
+                      <Text style={styles.acaoBtnTexto}>Chat</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.acaoBtn, styles.removerBtn]}
+                      onPress={() => removerInscricao(inscricao.id)}
+                    >
+                      <Ionicons name="trash" size={18} color="#FFF" />
+                      <Text style={styles.acaoBtnTexto}>Remover</Text>
+                    </TouchableOpacity>
+                  </View>
                 )}
               </View>
             ))}
@@ -419,20 +470,57 @@ const styles = StyleSheet.create({
   scrollView: {
     flex: 1,
   },
-  clinicaInfo: {
-    backgroundColor: "#FFF",
-    padding: 16,
-    marginBottom: 8,
+  clinicaCard: {
+    margin: 16,
+    padding: 20,
+    borderRadius: 16,
+    elevation: 4,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
   },
-  infoRow: {
+  clinicaHeader: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    marginBottom: 16,
+  },
+  clinicaInfo: {
+    marginLeft: 12,
+    flex: 1,
+  },
+  clinicaTitulo: {
+    fontSize: 20,
+    fontWeight: "bold",
+    color: "#FFF",
+    marginBottom: 4,
+  },
+  clinicaSubtitulo: {
+    fontSize: 14,
+    color: "#E5E7EB",
+  },
+  clinicaDetalhes: {
+    marginBottom: 12,
+  },
+  detalheItem: {
+    flexDirection: "row",
+    alignItems: "center",
     marginBottom: 8,
   },
-  infoText: {
+  detalheTexto: {
     fontSize: 14,
-    color: "#6B7280",
+    color: "#FFF",
+    marginLeft: 8,
+  },
+  vagasInfo: {
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: "rgba(255, 255, 255, 0.2)",
+  },
+  vagasTexto: {
+    fontSize: 14,
+    color: "#FFF",
+    fontWeight: "600",
   },
   statsContainer: {
     flexDirection: "row",
@@ -449,143 +537,138 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
   statNumber: {
-    fontSize: 28,
+    fontSize: 24,
     fontWeight: "700",
-    color: "#6D4AFF",
-    marginBottom: 4,
+    color: "#1F2937",
   },
   statLabel: {
     fontSize: 12,
     color: "#6B7280",
-    fontWeight: "600",
+    marginTop: 4,
   },
   filtrosContainer: {
     flexDirection: "row",
-    padding: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
     gap: 8,
     backgroundColor: "#FFF",
     marginBottom: 8,
   },
   filtroChip: {
-    flex: 1,
-    paddingVertical: 10,
     paddingHorizontal: 12,
-    borderRadius: 12,
-    backgroundColor: "#F3F4F6",
-    alignItems: "center",
-    borderWidth: 2,
-    borderColor: "transparent",
+    paddingVertical: 6,
+    borderRadius: 16,
+    backgroundColor: "#E5E7EB",
   },
   filtroChipAtivo: {
-    backgroundColor: "#6D4AFF20",
-    borderColor: "#6D4AFF",
+    backgroundColor: "#6D4AFF",
   },
   filtroChipText: {
-    fontSize: 13,
-    fontWeight: "600",
+    fontSize: 12,
+    fontWeight: "500",
     color: "#6B7280",
   },
   filtroChipTextAtivo: {
-    color: "#6D4AFF",
+    color: "#FFF",
   },
   listContainer: {
-    padding: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    gap: 12,
   },
   inscritoCard: {
     backgroundColor: "#FFF",
-    borderRadius: 16,
+    borderRadius: 12,
     padding: 16,
-    marginBottom: 12,
+    marginBottom: 8,
     shadowColor: "#000",
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 2,
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
   },
   inscritoHeader: {
     flexDirection: "row",
-    alignItems: "center",
+    gap: 12,
     marginBottom: 12,
   },
   inscritoFoto: {
     width: 60,
     height: 60,
     borderRadius: 30,
-    marginRight: 12,
+    backgroundColor: "#E5E7EB",
   },
   inscritoInfo: {
     flex: 1,
+    justifyContent: "center",
   },
   inscritoNome: {
     fontSize: 16,
-    fontWeight: "700",
+    fontWeight: "600",
     color: "#1F2937",
-    marginBottom: 4,
   },
   inscritoCategoria: {
-    fontSize: 14,
+    fontSize: 13,
     color: "#6B7280",
-    marginBottom: 6,
+    marginTop: 2,
   },
   statusBadge: {
     alignSelf: "flex-start",
-    paddingHorizontal: 10,
+    paddingHorizontal: 8,
     paddingVertical: 4,
-    borderRadius: 8,
+    borderRadius: 6,
+    marginTop: 6,
   },
   statusText: {
     fontSize: 12,
-    fontWeight: "700",
+    fontWeight: "500",
   },
-  actionsContainer: {
+  acoesContainer: {
     flexDirection: "row",
     gap: 8,
+    marginTop: 12,
   },
-  actionButton: {
+  acaoBtn: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 6,
     paddingVertical: 10,
-    paddingHorizontal: 16,
-    borderRadius: 12,
-    borderWidth: 1,
+    borderRadius: 8,
+    gap: 4,
   },
-  aprovarButton: {
-    backgroundColor: "#10B98120",
-    borderColor: "#10B981",
+  aprovarBtn: {
+    backgroundColor: "#10B981",
   },
-  recusarButton: {
-    backgroundColor: "#EF444420",
-    borderColor: "#EF4444",
+  recusarBtn: {
+    backgroundColor: "#EF4444",
   },
-  removerButton: {
-    backgroundColor: "#EF444420",
-    borderColor: "#EF4444",
+  whatsappBtn: {
+    backgroundColor: "#25D366",
   },
-  actionButtonText: {
-    fontSize: 14,
-    fontWeight: "700",
+  removerBtn: {
+    backgroundColor: "#DC2626",
+  },
+  acaoBtnTexto: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#FFF",
   },
   emptyContainer: {
-    flex: 1,
-    justifyContent: "center",
     alignItems: "center",
-    paddingVertical: 80,
-    paddingHorizontal: 40,
+    paddingVertical: 60,
   },
   emptyTitle: {
-    fontSize: 20,
-    fontWeight: "700",
+    fontSize: 16,
+    fontWeight: "600",
     color: "#1F2937",
-    marginTop: 24,
-    marginBottom: 8,
+    marginTop: 16,
   },
   emptyText: {
     fontSize: 14,
-    color: "#6B7280",
+    color: "#9CA3AF",
+    marginTop: 8,
     textAlign: "center",
-    lineHeight: 20,
+    paddingHorizontal: 32,
   },
 });

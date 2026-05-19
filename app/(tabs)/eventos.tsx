@@ -35,6 +35,8 @@ interface Evento {
   badgeCor?: string;
   detalhes: any;
   distancia?: number;
+  nomesAlunos?: string; // ✅ Novo campo para mostrar alunos
+  inscricao_status?: 'nao_inscrito' | 'inscrito'; // ✅ Status de inscrição
 }
 
 export default function EventosScreen() {
@@ -55,9 +57,14 @@ export default function EventosScreen() {
   }, []);
 
   async function carregarEventos() {
+    console.log('🚀 carregarEventos iniciado');
     try {
       const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
+      console.log('👤 User:', user?.id);
+      if (!user) {
+        console.log('❌ Sem usuário');
+        return;
+      }
 
       const hoje = new Date();
       hoje.setHours(0, 0, 0, 0);
@@ -69,8 +76,8 @@ export default function EventosScreen() {
         .from("reservas")
         .select(`
           *,
-          quadras(nome),
-          profiles!reservas_empresa_id_fkey(name)
+          quadras(nome, tipo, coberta, academia_id),
+          profiles!reservas_user_id_fkey(name)
         `)
         .eq("user_id", user.id)
         .in("status", ["pendente", "confirmada"])
@@ -91,20 +98,64 @@ export default function EventosScreen() {
         .order("data", { ascending: true });
 
       // Aulas confirmadas (aceites aprovados)
+      console.log('🔍 Buscando aulasConfirmadas...');
       const { data: aulasConfirmadas, error: aulasError } = await supabase
         .from("convite_aula_aceites")
-        .select(`
-          *,
-          convite:convites_aula(
-            *,
-            professor:profiles!convites_aula_professor_id_fkey(name)
-          )
-        `)
+        .select("*")
         .eq("aluno_id", user.id)
         .eq("status", "aprovado")
         .order("created_at", { ascending: false });
+      console.log('✅ aulasConfirmadas query concluída');
+      
+      // Buscar convites separadamente para evitar problema de RLS
+      let aulasConfirmadasComConvite: any[] = [];
+      if (aulasConfirmadas && aulasConfirmadas.length > 0) {
+        const conviteIds = aulasConfirmadas.map((a: any) => a.convite_id);
+        const { data: convites } = await supabase
+          .from("convites_aula")
+          .select(`
+            *,
+            professor:profiles!convites_aula_professor_id_fkey(name)
+          `)
+          .in("id", conviteIds);
+        
+        const convitesMap = new Map(convites?.map((c: any) => [c.id, c]) || []);
+        aulasConfirmadasComConvite = aulasConfirmadas.map((a: any) => ({
+          ...a,
+          convite: convitesMap.get(a.convite_id)
+        }));
+      }
+      console.log('✅ Convites carregados:', aulasConfirmadasComConvite.length);
+      console.log('🔍 aulasConfirmadas query result:', {
+        length: aulasConfirmadas?.length || 0,
+        error: aulasError,
+        data: aulasConfirmadas
+      });
+      if (aulasConfirmadasComConvite && aulasConfirmadasComConvite.length > 0) {
+        aulasConfirmadasComConvite.forEach((a: any, idx: number) => {
+          console.log(`  [${idx}] ID: ${a.id}, Status: ${a.status}, Convite ID: ${a.convite_id}, Convite Data: ${a.convite?.data_aula}`);
+        });
+      } else {
+        console.log('⚠️ aulasConfirmadas está vazio ou nulo');
+      }
 
-      // DEBUG: Verificar aulas aprovadas
+      // Aulas agendadas (NOVA TABELA)
+      // ✅ Buscar aulas onde: você é professor OU é aluno_id OU está em alunos_ids
+      // Nota: alunos_ids é um JSON array, então usamos contains()
+      const { data: aulasAgendadas } = await supabase
+        .from('aulas')
+        .select('*, aluno:profiles!aluno_id(name), professor:profiles!professor_id(name), alunos_ids')
+        .or(`professor_id.eq.${user.id},aluno_id.eq.${user.id},alunos_ids.cs.["${user.id}"]`)
+        .neq('status', 'cancelada')
+        .order('data_hora', { ascending: true });
+
+      console.log('🔍 Aulas agendadas encontradas:', aulasAgendadas?.length || 0);
+      console.log('🔍 User ID:', user.id);
+      console.log('🔍 Aulas agendadas raw:', aulasAgendadas);
+      if (aulasAgendadas && aulasAgendadas.length > 0) {
+        console.log('🔍 Primeira aula:', aulasAgendadas[0]);
+        console.log('🔍 Data hora:', aulasAgendadas[0].data_hora);
+      }
 
       // Clínicas inscritas
       const { data: clinicasInscritas } = await supabase
@@ -120,19 +171,16 @@ export default function EventosScreen() {
         .eq("status", "aprovado")
         .order("created_at", { ascending: false });
 
-      // Torneios agendados
+      // Torneios inscritos (via torneio_inscricoes)
       const { data: torneiosAgendados } = await supabase
-        .from("torneio_partidas")
+        .from("torneio_inscricoes")
         .select(`
           *,
-          torneio:torneios(nome),
-          jogador1:profiles!torneio_partidas_jogador1_id_fkey(name),
-          jogador2:profiles!torneio_partidas_jogador2_id_fkey(name)
+          torneio:torneios(id, nome, data_inicio, data_fim, local, status, categorias_aceitas, visibilidade, tipo_inscricao)
         `)
-        .or(`jogador1_id.eq.${user.id},jogador2_id.eq.${user.id}`)
-        .eq("status", "agendada")
-        .gte("data", hoje.toISOString().split("T")[0])
-        .order("data", { ascending: true });
+        .eq("jogador_id", user.id)
+        .in("status", ["confirmada", "aprovada", "pendente"])
+        .order("created_at", { ascending: false });
 
       // ============ TODOS OS EVENTOS (Disponíveis) ============
 
@@ -190,7 +238,7 @@ export default function EventosScreen() {
         .from("torneios")
         .select("*")
         .eq("status", "inscricoes_abertas")
-        .gte("data_inicio", hoje.toISOString().split("T")[0])
+        .gte("data_fim", hoje.toISOString().split("T")[0])
         .order("data_inicio", { ascending: true })
         .limit(20);
 
@@ -201,19 +249,85 @@ export default function EventosScreen() {
 
       // MEUS EVENTOS
 
+      // Buscar nomes das academias
+      const academiasIds = new Set(reservas?.map((r) => r.quadras?.academia_id).filter(Boolean));
+      const { data: academias } = academiasIds.size > 0 ? await supabase
+        .from("profiles")
+        .select("id, name")
+        .in("id", Array.from(academiasIds)) : { data: [] };
+      
+      const academiasMap = new Map(academias?.map((a) => [a.id, a.name]) || []);
+
       reservas?.forEach((r) => {
+        const nomesCapitalizados: { [key: string]: string } = {
+          "rapida": "Rápida",
+          "saibro": "Saibro",
+          "grama": "Grama",
+          "cimento": "Cimento",
+          "madeira": "Madeira",
+        };
+        
+        const tipoFormatado = nomesCapitalizados[r.quadras?.tipo?.toLowerCase()] || 
+                             (r.quadras?.tipo ? r.quadras.tipo.charAt(0).toUpperCase() + r.quadras.tipo.slice(1) : "N/A");
+        
+        const nomAcademia = academiasMap.get(r.quadras?.academia_id) || "Academia";
+        console.log("Debug - academia_id:", r.quadras?.academia_id, "nome:", nomAcademia); // Debug
+        
+        // ✅ CORRIGIDO: Validar data antes de criar Date object
+        let dataEvento: Date;
+        try {
+          // Se r.horario é timestamp completo (2026-04-06T08:00:00+00:00)
+          if (r.horario && r.horario.includes('T')) {
+            dataEvento = new Date(r.horario);
+          } else {
+            // Se r.horario é apenas HH:MM:SS
+            dataEvento = new Date(r.data + "T" + (r.horario || "00:00:00"));
+          }
+          
+          // Validar se a data é válida
+          if (isNaN(dataEvento.getTime())) {
+            dataEvento = new Date(r.data + "T00:00:00");
+          }
+        } catch (e) {
+          console.warn('⚠️ Erro ao parsear data:', r.data, r.horario);
+          dataEvento = new Date(r.data + "T00:00:00");
+        }
+        
+        // ✅ CORRIGIDO: Extrair horário corretamente (timestamp ou string)
+        let horariosFormatado = "--:--";
+        try {
+          if (r.horario) {
+            if (r.horario.includes('T')) {
+              // Timestamp: "2026-04-06T08:00:00+00:00" -> "08:00"
+              const timestamp = new Date(r.horario);
+              const horas = String(timestamp.getHours()).padStart(2, '0');
+              const minutos = String(timestamp.getMinutes()).padStart(2, '0');
+              horariosFormatado = `${horas}:${minutos}`;
+            } else if (r.horario.includes(':')) {
+              // String: "08:00:00" -> "08:00"
+              horariosFormatado = r.horario.substring(0, 5);
+            }
+          }
+        } catch (e) {
+          console.warn('⚠️ Erro ao formatar horário:', e);
+        }
+        
         meus.push({
           id: r.id,
           tipo: "reserva",
           titulo: `Reserva - ${r.quadras?.nome || "Quadra"}`,
-          subtitulo: r.profiles?.name || "Academia",
-          data: new Date(r.data + "T" + r.horario),
-          horario: r.horario.substring(0, 5),
+          subtitulo: nomAcademia,
+          data: dataEvento,
+          horario: horariosFormatado,
           status: r.status === "pendente" ? "Pendente" : "Confirmada",
           statusCor: r.status === "pendente" ? "#F59E0B" : "#10B981",
           icone: "tennisball",
           iconeCor: "#6D4AFF",
-          detalhes: r,
+          detalhes: {
+            ...r,
+            tipo: tipoFormatado,
+            coberta: r.quadras?.coberta,
+          },
         });
       });
 
@@ -236,15 +350,23 @@ export default function EventosScreen() {
         });
       });
 
-      aulasConfirmadas?.forEach((aceite: any) => {
+      console.log('🔍 Processando aulasConfirmadasComConvite:', aulasConfirmadasComConvite?.length || 0);
+      aulasConfirmadasComConvite?.forEach((aceite: any) => {
+        console.log('🎓 Aceite:', aceite.id, 'Convite:', aceite.convite_id, 'Tem convite?', !!aceite.convite);
         const convite = aceite.convite;
         if (!convite) return;
         // Corrigir timezone: criar data no formato local sem conversão UTC
         const [ano, mes, dia] = convite.data_aula.split("-");
         const [hora, minuto] = (convite.horario || "12:00").split(":");
         const dataAula = new Date(parseInt(ano), parseInt(mes) - 1, parseInt(dia), parseInt(hora), parseInt(minuto));
-        // Filtrar eventos passados
-        if (dataAula < hoje) return;
+        console.log('DEBUG Aula:', convite.tipo_aula, 'Data:', convite.data_aula, 'Hoje:', hoje.toISOString());
+        // Filtrar eventos passados - comparar apenas datas
+        const dataAulaOnly = new Date(parseInt(ano), parseInt(mes) - 1, parseInt(dia));
+        dataAulaOnly.setHours(0, 0, 0, 0);
+        if (dataAulaOnly < hoje) {
+          console.log('Aula filtrada (passada)');
+          return;
+        }
         const dataHora = new Date(parseInt(ano), parseInt(mes) - 1, parseInt(dia), parseInt(hora), parseInt(minuto));
         meus.push({
           id: aceite.id,
@@ -262,6 +384,126 @@ export default function EventosScreen() {
         });
       });
 
+      // Aulas agendadas (NOVA TABELA)
+      // ✅ Buscar nomes de todos os alunos para duplas/trios
+      const nomesAlunos: { [key: string]: string } = {};
+      if (aulasAgendadas && aulasAgendadas.length > 0) {
+        const todosAlunosIds = new Set<string>();
+        aulasAgendadas.forEach((aula: any) => {
+          if (aula.alunos_ids) {
+            const ids = typeof aula.alunos_ids === 'string' ? JSON.parse(aula.alunos_ids) : aula.alunos_ids;
+            ids.forEach((id: string) => todosAlunosIds.add(id));
+          }
+          if (aula.aluno_id) todosAlunosIds.add(aula.aluno_id);
+        });
+        
+        if (todosAlunosIds.size > 0) {
+          const { data: profiles } = await supabase
+            .from('profiles')
+            .select('id, name')
+            .in('id', Array.from(todosAlunosIds));
+          
+          profiles?.forEach((p: any) => {
+            nomesAlunos[p.id] = p.name;
+          });
+        }
+      }
+      
+      aulasAgendadas?.forEach((aula: any) => {
+        const dataHora = new Date(aula.data_hora);
+        
+        // ✅ Verificar se o usuário está em alunos_ids (para duplas/trios)
+        let alunosIds: string[] = [];
+        if (aula.alunos_ids) {
+          if (typeof aula.alunos_ids === 'string') {
+            try {
+              const parsed = JSON.parse(aula.alunos_ids);
+              alunosIds = Array.isArray(parsed) ? parsed : [aula.aluno_id];
+            } catch (e) {
+              console.error('❌ Erro ao fazer parse de alunos_ids:', e);
+              alunosIds = [aula.aluno_id];
+            }
+          } else if (Array.isArray(aula.alunos_ids)) {
+            alunosIds = aula.alunos_ids;
+          }
+        } else if (aula.aluno_id) {
+          alunosIds = [aula.aluno_id];
+        }
+        
+        // ✅ Filtrar: mostrar se você é professor OU está em alunos_ids
+        const ehProfessor = aula.professor_id === user.id;
+        const ehAluno = alunosIds.includes(user.id);
+        if (!ehProfessor && !ehAluno) return;
+        
+        const nomeProfessor = aula.professor?.name || 'Professor';
+        
+        // ✅ Helper: Extrair 3 primeiros nomes
+        const extrair3Nomes = (nome: string) => {
+          if (!nome) return '';
+          const partes = nome.trim().split(' ');
+          if (partes.length <= 3) return nome;
+          return partes.slice(0, 3).join(' ');
+        };
+        
+        // Construir lista de alunos com 3 nomes
+        let subtitulo = '';
+        if (ehProfessor) {
+          // Se você é professor, mostrar alunos
+          if (alunosIds.length === 1) {
+            subtitulo = extrair3Nomes(aula.aluno?.name || 'Aluno');
+          } else {
+            // ✅ Mostrar nomes de TODOS os alunos
+            const nomesAulasIds = alunosIds.map(id => nomesAlunos[id] || 'Aluno');
+            subtitulo = nomesAulasIds.map(n => extrair3Nomes(n)).join(' / ');
+          }
+        } else {
+          // Se você é aluno, mostrar professor + outros alunos
+          subtitulo = `Prof. ${extrair3Nomes(nomeProfessor)}`;
+          const outrosAlunos = alunosIds.filter((id: string) => id !== user.id).map((id: string) => nomesAlunos[id] || 'Aluno');
+          if (outrosAlunos.length > 0) {
+            subtitulo += ` / ${outrosAlunos.map((n: string) => extrair3Nomes(n)).join(' / ')}`;
+          }
+        }
+        
+        // ✅ Converter UTC para local e extrair hora
+        const dataHoraObj = new Date(aula.data_hora); // JavaScript converte UTC para local
+        const horas = String(dataHoraObj.getHours()).padStart(2, '0');
+        const minutos = String(dataHoraObj.getMinutes()).padStart(2, '0');
+        const horarioFormatado = `${horas}:${minutos}`;
+        
+        // ✅ Badge para aula concluída (verde quando concluída)
+        const badge = aula.concluida ? '✓ Concluída' : undefined;
+        const badgeCor = aula.concluida ? '#10B981' : undefined; // Verde
+        
+        // Construir lista de alunos para exibir
+        let nomesAlunosDisplay = '';
+        if (!ehProfessor) {
+          const outrosAlunos = alunosIds.filter((id: string) => id !== user.id).map((id: string) => nomesAlunos[id] || 'Aluno');
+          const todosAlunosDisplay = [nomesAlunos[user.id] || 'Voce', ...outrosAlunos];
+          nomesAlunosDisplay = `Aluno: ${todosAlunosDisplay.map((n: string) => n.split(' ').slice(0, 3).join(' ')).join(' / ')}`;
+        }
+        
+        meus.push({
+          id: aula.id,
+          tipo: 'aula',
+          titulo: 'Aula de Tênis',
+          subtitulo: ehProfessor 
+            ? `com ${subtitulo}` 
+            : `Prof. ${nomeProfessor}`,
+          data: dataHora,
+          horario: horarioFormatado,
+          local: aula.local,
+          status: aula.concluida ? 'Concluída' : (aula.status === 'reposicao' ? 'Reposição' : 'Normal'),
+          statusCor: aula.concluida ? '#10B981' : (aula.status === 'reposicao' ? '#F59E0B' : '#10B981'),
+          icone: 'school',
+          iconeCor: '#8B5CF6',
+          badge: badge,
+          badgeCor: badgeCor,
+          detalhes: aula,
+          nomesAlunos: nomesAlunosDisplay,
+        });
+      });
+
       clinicasInscritas?.forEach((ci) => {
         const clinica = ci.clinica;
         if (!clinica) return;
@@ -269,7 +511,7 @@ export default function EventosScreen() {
         // Filtrar eventos passados
         if (dataHora < hoje) return;
         meus.push({
-          id: ci.id,
+          id: clinica.id,
           tipo: "clinica",
           titulo: clinica.titulo,
           subtitulo: `Prof. ${clinica.professor?.name || "Professor"}`,
@@ -281,24 +523,34 @@ export default function EventosScreen() {
           icone: "people-circle",
           iconeCor: "#F59E0B",
           detalhes: clinica,
+          inscricao_status: "inscrito",
         });
       });
 
       torneiosAgendados?.forEach((t) => {
-        const adversario = t.jogador1_id === user.id ? t.jogador2?.name : t.jogador1?.name;
-        const dataHora = new Date(t.data + "T" + (t.horario || "12:00"));
+        const torneio = t.torneio;
+        if (!torneio) return;
+        // Parse UTC correto: adicionar T00:00:00Z para evitar offset de fuso
+        const dataInicio = new Date(torneio.data_inicio + "T00:00:00Z");
+        const dataFim = torneio.data_fim ? new Date(torneio.data_fim + "T00:00:00Z") : null;
+        const diaInicio = dataInicio.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: "UTC" });
+        const diaFim = dataFim ? dataFim.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: "UTC" }) : null;
+        const periodoStr = diaFim && diaFim !== diaInicio ? `${diaInicio} a ${diaFim}` : diaInicio;
+        const statusInscricao = t.status === "confirmada" || t.status === "aprovada" ? "Inscrito" : "Pendente";
+        const statusCor = t.status === "confirmada" || t.status === "aprovada" ? "#10B981" : "#F59E0B";
         meus.push({
-          id: t.id,
+          id: torneio.id,
           tipo: "torneio",
-          titulo: t.torneio?.nome || "Torneio",
-          subtitulo: `${t.fase || "Fase"} - vs. ${adversario || "Adversário"}`,
-          data: dataHora,
-          horario: t.horario?.substring(0, 5) || "--:--",
-          status: "Agendada",
-          statusCor: "#10B981",
-          icone: "medal",
-          iconeCor: "#F59E0B",
-          detalhes: t,
+          titulo: torneio.nome || "Torneio",
+          subtitulo: t.categoria ? `Categoria: ${t.categoria}` : (torneio.categorias_aceitas?.[0] || "Torneio"),
+          data: dataInicio,
+          horario: periodoStr,
+          local: torneio.local,
+          status: statusInscricao,
+          statusCor: statusCor,
+          icone: "trophy",
+          iconeCor: "#e69710",
+          detalhes: { ...torneio, inscricao: t },
         });
       });
 
@@ -339,10 +591,12 @@ export default function EventosScreen() {
         const [ano, mes, dia] = a.data_aula.split("-");
         const [hora, minuto] = (a.horario || "12:00").split(":");
         const dataHora = new Date(parseInt(ano), parseInt(mes) - 1, parseInt(dia), parseInt(hora), parseInt(minuto));
+         const inscritos = (a.vagas_total || 0) - (a.vagas_disponiveis || 0);
         todos.push({
           id: a.id,
           tipo: "aula",
-          titulo: `Aula ${a.tipo_aula || ""}`,
+          titulo: `Aula ${a.tipo_aula || ""}`
+,
           subtitulo: `Prof. ${a.professor?.name || "Professor"}`,
           data: dataHora,
           horario: a.horario?.substring(0, 5) || "--:--",
@@ -351,9 +605,10 @@ export default function EventosScreen() {
           statusCor: "#10B981",
           icone: "school",
           iconeCor: "#8B5CF6",
-          badge: `${a.vagas_disponiveis || 0} vagas`,
+          badge: `${inscritos}/${a.vagas_total || 0}`,
           badgeCor: "#F59E0B",
           detalhes: a,
+          inscricao_status: "nao_inscrito",
         });
       });
 
@@ -376,6 +631,7 @@ export default function EventosScreen() {
         }
 
         const dataHora = new Date(c.data_hora);
+        const inscritos = c.vagas_total - c.vagas_disponiveis;
         todos.push({
           id: c.id,
           tipo: "clinica",
@@ -388,38 +644,57 @@ export default function EventosScreen() {
           statusCor: "#10B981",
           icone: "people-circle",
           iconeCor: "#F59E0B",
-          badge: `${c.vagas_disponiveis} vagas`,
+          badge: `${inscritos}/${c.vagas_total}`,
           badgeCor: "#F59E0B",
           detalhes: c,
+          inscricao_status: "nao_inscrito",
         });
       });
 
       torneiosAbertos?.forEach((t) => {
-        const dataInicio = new Date(t.data_inicio);
+        // Parse UTC correto para evitar offset de fuso
+        const dataInicio = new Date(t.data_inicio + "T00:00:00Z");
+        const dataFim = t.data_fim ? new Date(t.data_fim + "T00:00:00Z") : null;
+        const diaInicio = dataInicio.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: "UTC" });
+        const diaFim = dataFim ? dataFim.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: "UTC" }) : null;
+        const periodoStr = diaFim && diaFim !== diaInicio ? `${diaInicio} a ${diaFim}` : diaInicio;
         todos.push({
           id: t.id,
           tipo: "torneio",
           titulo: t.nome,
-          subtitulo: `${t.categoria || "Categoria"} • ${t.tipo || "Simples"}`,
+          subtitulo: t.local || "Torneio",
           data: dataInicio,
-          horario: "Inscrições abertas",
+          horario: periodoStr,
           local: t.local,
           status: `${t.vagas_disponiveis || 0} vagas`,
           statusCor: "#F59E0B",
-          icone: "medal",
-          iconeCor: "#F59E0B",
+          icone: "trophy",
+          iconeCor: "#e69710",
           badge: t.taxa_inscricao ? `R$ ${t.taxa_inscricao}` : "Gratuito",
           badgeCor: t.taxa_inscricao ? "#10B981" : "#6B7280",
           detalhes: t,
         });
       });
 
-      // Ordenar por data
-      meus.sort((a, b) => a.data.getTime() - b.data.getTime());
+      // Marcar eventos de 'meus' como inscritos em 'todos'
+      const idsInscritos = new Set(meus.map(e => e.id));
+      todos.forEach(evento => {
+        if (idsInscritos.has(evento.id)) {
+          evento.inscricao_status = "inscrito";
+        }
+      });
+      
+      // Filtrar Meus Eventos: apenas futuros
+      const meusEventosFuturos = meus.filter(evento => evento.data >= hoje);
+      
+      // Ordenar por data - Meus eventos por data crescente (mais próximos no topo)
+      meusEventosFuturos.sort((a, b) => a.data.getTime() - b.data.getTime());
       todos.sort((a, b) => a.data.getTime() - b.data.getTime());
-
-      setMeusEventos(meus);
+      
+      setMeusEventos(meusEventosFuturos);
       setTodosEventos(todos);
+
+
     } catch (error) {
       Alert.alert("Erro", "Não foi possível carregar os eventos");
     } finally {
@@ -474,14 +749,18 @@ export default function EventosScreen() {
           return dataE.getTime() === hoje.getTime();
         }
         if (filtroData === "semana") {
-          const proxSemana = new Date(hoje);
-          proxSemana.setDate(proxSemana.getDate() + 7);
-          return dataE <= proxSemana;
+          // ✅ CORRIGIDO: Mostrar eventos da semana ATUAL (domingo a sábado)
+          const inicioSemana = new Date(hoje);
+          inicioSemana.setDate(hoje.getDate() - hoje.getDay());
+          const fimSemana = new Date(inicioSemana);
+          fimSemana.setDate(fimSemana.getDate() + 6);
+          return dataE >= inicioSemana && dataE <= fimSemana;
         }
         if (filtroData === "mes") {
-          const proxMes = new Date(hoje);
-          proxMes.setMonth(proxMes.getMonth() + 1);
-          return dataE <= proxMes;
+          // ✅ CORRIGIDO: Mostrar eventos do mês ATUAL
+          const inicioMes = new Date(hoje.getFullYear(), hoje.getMonth(), 1);
+          const fimMes = new Date(hoje.getFullYear(), hoje.getMonth() + 1, 0);
+          return dataE >= inicioMes && dataE <= fimMes;
         }
         return true;
       });
@@ -501,26 +780,22 @@ export default function EventosScreen() {
     }
   }
 
+  function formatarNomeCategoria(categoria: string): string {
+    if (!categoria) return "";
+    return categoria
+      .replace(/_/g, " ")
+      .split(" ")
+      .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+      .join(" ");
+  }
+
   function renderEvento(evento: Evento) {
     return (
-      <TouchableOpacity
+      <View
         key={evento.id}
         style={styles.card}
-        onPress={() => {
-          // Navegar para detalhes
-          if (evento.tipo === "amistoso" && abaAtiva === "todos") {
-            router.push(`/amistosos/${evento.id}` as any);
-          } else if (evento.tipo === "aula" && abaAtiva === "todos") {
-            router.push(`/convites-aula/${evento.id}` as any);
-          } else if (evento.tipo === "clinica") {
-            router.push(`/clinicas/${evento.id}` as any);
-          } else if (evento.tipo === "torneio") {
-            router.push(`/torneios/${evento.id}` as any);
-          }
-        }}
-        activeOpacity={0.7}
       >
-        {/* Header: Título e Ícone */}
+        {/* ✅ Header: Título + Ícone + Status */}
         <View style={styles.cardHeaderNovo}>
           <View
             style={[
@@ -530,7 +805,7 @@ export default function EventosScreen() {
           >
             <Ionicons
               name={evento.icone}
-              size={28}
+              size={25}
               color={evento.iconeCor}
             />
           </View>
@@ -538,60 +813,131 @@ export default function EventosScreen() {
             <Text style={styles.cardTituloNovo}>{evento.titulo}</Text>
             <Text style={styles.cardSubtituloNovo}>{evento.subtitulo}</Text>
           </View>
+          {evento.tipo !== "torneio" && (
+            <View style={[styles.statusBadgeCompacto, { borderColor: evento.statusCor }]}>
+              <Text style={[styles.statusBadgeTextCompacto, { color: evento.statusCor }]}>
+                {evento.status}
+              </Text>
+            </View>
+          )}
         </View>
 
-        {/* Seção: Sobre (Descrição) */}
-        {evento.detalhes?.descricao && (
-          <View style={styles.secaoSobre}>
-            <View style={styles.secaoHeader}>
-              <Ionicons name="document-text" size={16} color="#6D4AFF" />
-              <Text style={styles.secaoTitulo}>Sobre</Text>
+        {/* ✅ Info: 2 Colunas para TODOS os eventos */}
+        <View style={styles.infoDuasColunas}>
+          {/* Coluna Esquerda */}
+          <View style={styles.colunaEsquerda}>
+            {/* Data */}
+            <View style={styles.infoItemDuasCol}>
+              <Ionicons name="calendar" size={16} color="#6B7280" />
+              <Text style={styles.infoTextDuasCol}>
+                {evento.tipo === "torneio" ? evento.horario : formatarData(evento.data)}
+              </Text>
             </View>
-            <Text style={styles.descricaoTexto} numberOfLines={3}>
-              {evento.detalhes.descricao}
-            </Text>
-          </View>
-        )}
-
-        {/* Divisor */}
-        <View style={styles.divisor} />
-
-        {/* Seção: Informações (Grid 2x2) */}
-        <View style={styles.secaoInfo}>
-          <View style={styles.infoRow}>
-            <View style={styles.infoBox}>
-              <View style={styles.infoBoxHeader}>
-                <Ionicons name="calendar" size={16} color="#6B7280" />
-                <Text style={styles.infoBoxLabel}>Quando</Text>
-              </View>
-              <Text style={styles.infoBoxValue}>{formatarData(evento.data)}</Text>
-            </View>
-            <View style={styles.infoBox}>
-              <View style={styles.infoBoxHeader}>
+            {/* Horário (não mostrar para torneio) */}
+            {evento.tipo !== "torneio" && (
+              <View style={styles.infoItemDuasCol}>
                 <Ionicons name="time" size={16} color="#6B7280" />
-                <Text style={styles.infoBoxLabel}>Horário</Text>
-              </View>
-              <Text style={styles.infoBoxValue}>{evento.horario}</Text>
-            </View>
-          </View>
-          <View style={styles.infoRow}>
-            {evento.local && (
-              <View style={styles.infoBox}>
-                <View style={styles.infoBoxHeader}>
-                  <Ionicons name="location" size={16} color="#6B7280" />
-                  <Text style={styles.infoBoxLabel}>Local</Text>
-                </View>
-                <Text style={styles.infoBoxValue} numberOfLines={1}>{evento.local}</Text>
+                <Text style={styles.infoTextDuasCol}>{evento.horario}</Text>
               </View>
             )}
-            {evento.detalhes?.duracao && (
-              <View style={styles.infoBox}>
-                <View style={styles.infoBoxHeader}>
-                  <Ionicons name="hourglass" size={16} color="#6B7280" />
-                  <Text style={styles.infoBoxLabel}>Duração</Text>
-                </View>
-                <Text style={styles.infoBoxValue}>{evento.detalhes.duracao} min</Text>
-              </View>
+          </View>
+
+          {/* Coluna Direita */}
+          <View style={styles.colunaDireita}>
+            {/* Reserva: Tipo e Cobertura */}
+            {evento.tipo === "reserva" && (
+              <>
+                {evento.detalhes?.tipo && (
+                  <View style={styles.infoItemDuasCol}>
+                    <Ionicons name="grid" size={16} color="#6B7280" />
+                    <Text style={styles.infoTextDuasCol}>{evento.detalhes.tipo}</Text>
+                  </View>
+                )}
+                {evento.detalhes?.coberta !== undefined && (
+                  <View style={styles.infoItemDuasCol}>
+                    <Ionicons name={evento.detalhes.coberta ? "umbrella" : "sunny"} size={16} color="#6B7280" />
+                    <Text style={styles.infoTextDuasCol}>{evento.detalhes.coberta ? "Coberta" : "Aberta"}</Text>
+                  </View>
+                )}
+              </>
+            )}
+
+            {/* Aula: Alunos e Local */}
+            {evento.tipo === "aula" && (
+              <>
+                {evento.nomesAlunos && (
+                  <View style={styles.infoItemDuasCol}>
+                    <Ionicons name="people" size={16} color="#6B7280" />
+                    <View style={styles.alunosContainer}>
+                      {evento.nomesAlunos.replace(/^Aluno:\s*/, '').split(/\s*\/\s*/).map((nome, idx) => (
+                        <Text key={idx} style={styles.infoTextDuasCol}>{nome}</Text>
+                      ))}
+                    </View>
+                  </View>
+                )}
+                {evento.local && (
+                  <View style={styles.infoItemDuasCol}>
+                    <Ionicons name="location" size={16} color="#6B7280" />
+                    <Text style={styles.infoTextDuasCol} numberOfLines={1}>{evento.local}</Text>
+                  </View>
+                )}
+              </>
+            )}
+
+            {/* Amistoso: Local e Tipo de Quadra */}
+            {evento.tipo === "amistoso" && (
+              <>
+                {evento.detalhes?.local && (
+                  <View style={styles.infoItemDuasCol}>
+                    <Ionicons name="location" size={16} color="#6B7280" />
+                    <Text style={styles.infoTextDuasCol} numberOfLines={1}>{evento.detalhes.local}</Text>
+                  </View>
+                )}
+                {evento.detalhes?.tipo_quadra && (
+                  <View style={styles.infoItemDuasCol}>
+                    <Ionicons name="grid" size={16} color="#6B7280" />
+                    <Text style={styles.infoTextDuasCol}>{evento.detalhes.tipo_quadra}</Text>
+                  </View>
+                )}
+              </>
+            )}
+
+            {/* Clínica: Local e Categoria */}
+            {evento.tipo === "clinica" && (
+              <>
+                {evento.detalhes?.localizacao && (
+                  <View style={styles.infoItemDuasCol}>
+                    <Ionicons name="location" size={16} color="#6B7280" />
+                    <Text style={styles.infoTextDuasCol} numberOfLines={1}>{evento.detalhes.localizacao}</Text>
+                  </View>
+                )}
+                {(evento.detalhes?.nivel_minimo || evento.detalhes?.nivel_maximo) && (
+                  <View style={styles.infoItemDuasCol}>
+                    <Ionicons name="medal" size={16} color="#6B7280" />
+                    <Text style={styles.infoTextDuasCol} numberOfLines={2}>{evento.detalhes.nivel_minimo} ao {evento.detalhes.nivel_maximo}</Text>
+                  </View>
+                )}
+              </>
+            )}
+
+            {/* Torneio: Local, Visibilidade, Inscrição */}
+            {evento.tipo === "torneio" && (
+              <>
+                {evento.detalhes?.local && (
+                  <View style={styles.infoItemDuasCol}>
+                    <Ionicons name="location" size={16} color="#6B7280" />
+                    <Text style={styles.infoTextDuasCol} numberOfLines={1}>{evento.detalhes.local}</Text>
+                  </View>
+                )}
+                {evento.detalhes?.visibilidade && (
+                  <View style={styles.infoItemDuasCol}>
+                    <Ionicons name="eye" size={16} color="#6B7280" />
+                    <Text style={styles.infoTextDuasCol}>
+                      {evento.detalhes.visibilidade === "privado" ? "Privado" : "Público"}
+                    </Text>
+                  </View>
+                )}
+              </>
             )}
           </View>
         </View>
@@ -599,48 +945,86 @@ export default function EventosScreen() {
         {/* Divisor */}
         <View style={styles.divisor} />
 
-        {/* Footer: Preço e Vagas */}
+        {/* Footer: Preço, Vagas e Info Extra */}
         <View style={styles.cardFooter}>
-          {evento.detalhes?.preco && (
-            <View style={styles.precoContainer}>
-              <Ionicons name="cash" size={20} color="#6D4AFF" />
-              <Text style={styles.precoValor}>R$ {evento.detalhes.preco.toFixed(2)}</Text>
+          {/* Preço */}
+          {evento.tipo === "reserva" && evento.detalhes?.valor ? (
+            <Text style={styles.precoValor}>R$ {evento.detalhes.valor.toFixed(2)}</Text>
+          ) : evento.detalhes?.preco ? (
+            <Text style={styles.precoValor}>R$ {evento.detalhes.preco.toFixed(2)}</Text>
+          ) : null}
+                   {/* Clínica: Inscritos */}
+          {evento.tipo === "clinica" && evento.badge && (
+            <View style={styles.inscritorContainer}>
+              <Ionicons name="people" size={16} color="#9CA3AF" />
+              <Text style={styles.inscritorText}>Inscritos: {evento.badge}</Text>
             </View>
           )}
-          {evento.badge && (
-            <View style={styles.vagasContainer}>
-              <Ionicons name="people" size={18} color="#F59E0B" />
-              <Text style={styles.vagasValor}>{evento.badge}</Text>
+
+          {/* Aula: Inscritos */}
+          {evento.tipo === "aula" && evento.badge && (
+            <View style={styles.inscritorContainer}>
+              <Ionicons name="people" size={16} color="#9CA3AF" />
+              <Text style={styles.inscritorText}>Inscritos: {evento.badge}</Text>
+            </View>
+          )}
+
+          {/* Torneio: Inscrição */}
+          {evento.tipo === "torneio" && evento.detalhes?.tipo_inscricao && (
+            <View style={[styles.vagasContainer, { backgroundColor: '#EEF2FF' }]}>
+              <Ionicons name="person-add" size={18} color="#6D4AFF" />
+              <Text style={[styles.vagasValor, { color: '#6D4AFF' }]}>
+                {evento.detalhes.tipo_inscricao === "por_elo" ? "Por ELO" : "Livre"}
+              </Text>
             </View>
           )}
         </View>
 
-        {/* Botões de ação (apenas em Todos os Eventos) */}
-        {abaAtiva === "todos" && (
-          <View style={styles.cardActions}>
-            {/* Botão WhatsApp */}
-            {evento.detalhes.professor_whatsapp && (
-              <TouchableOpacity
-                style={styles.whatsappButton}
-                onPress={(e) => {
-                  e.stopPropagation();
-                  const phone = evento.detalhes.professor_whatsapp.replace(/\D/g, "");
-                  const message = encodeURIComponent(
-                    `Olá! Vi seu evento "${evento.titulo}" no Easy Tennis e gostaria de mais informações.`
-                  );
-                  const url = `https://wa.me/55${phone}?text=${message}`;
-                  // Linking.openURL(url); // Descomente e importe Linking
-                  Alert.alert("WhatsApp", `Abrindo conversa...`);
-                }}
-              >
-                <Ionicons name="logo-whatsapp" size={20} color="#25D366" />
-              </TouchableOpacity>
-            )}
-
-            {/* Botão principal de ação */}
+        {/* Botões de ação */}
+        <View style={styles.cardActions}>
+          {/* Botão Ver Mais (apenas para aula/clínica) */}
+          {(evento.tipo === "aula" || evento.tipo === "clinica") && (
             <TouchableOpacity
-              style={styles.actionButtonPrimary}
-              onPress={(e) => {
+              style={styles.verMaisButton}
+              onPress={() => {
+                router.push({
+                  pathname: "/convite/[id]",
+                  params: { id: evento.id }
+                });
+              }}
+            >
+              <Text style={styles.verMaisText}>Ver Mais</Text>
+              <Ionicons name="arrow-forward" size={16} color="#6D4AFF" />
+            </TouchableOpacity>
+          )}
+
+          {/* Botões de ação (apenas em Todos os Eventos) */}
+          {abaAtiva === "todos" && (
+            <>
+              {/* Botão WhatsApp */}
+              {evento.detalhes.professor_whatsapp && (
+                <TouchableOpacity
+                  style={styles.whatsappButton}
+                  onPress={(e: any) => {
+                    e.stopPropagation();
+                    const phone = evento.detalhes.professor_whatsapp.replace(/\D/g, "");
+                    const message = encodeURIComponent(
+                      `Olá! Vi seu evento "${evento.titulo}" no +Tennis e gostaria de mais informações.`
+                    );
+                    const url = `https://wa.me/55${phone}?text=${message}`;
+                    // Linking.openURL(url); // Descomente e importe Linking
+                    Alert.alert("WhatsApp", `Abrindo conversa...`);
+                  }}
+                >
+                  <Ionicons name="logo-whatsapp" size={20} color="#25D366" />
+                </TouchableOpacity>
+              )}
+
+              {/* Botão principal de ação */}
+              <TouchableOpacity
+              style={[styles.actionButtonPrimary, evento.inscricao_status === "inscrito" && styles.actionButtonDisabled]}
+              onPress={(e: any) => {
+                if (evento.inscricao_status === "inscrito") return;
                 e.stopPropagation();
                 if (evento.tipo === "amistoso") {
                   Alert.alert(
@@ -764,52 +1148,30 @@ export default function EventosScreen() {
                     ]
                   );
                 } else if (evento.tipo === "torneio") {
-                  Alert.alert(
-                    "Inscrever-se",
-                    `Deseja se inscrever no torneio "${evento.titulo}"?`,
-                    [
-                      { text: "Cancelar", style: "cancel" },
-                      {
-                        text: "Inscrever",
-                        onPress: async () => {
-                          // Inscrever em torneio
-                          const { data: { user } } = await supabase.auth.getUser();
-                          const { error } = await supabase
-                            .from("torneio_inscricoes")
-                            .insert({
-                              torneio_id: evento.id,
-                              jogador_id: user?.id,
-                              status: "confirmada",
-                            });
-                          if (error) {
-                            Alert.alert("Erro", "Não foi possível se inscrever");
-                          } else {
-                            Alert.alert("Sucesso", "Inscrição confirmada!");
-                            carregarEventos();
-                          }
-                        },
-                      },
-                    ]
-                  );
+                  router.push(`/torneios/${evento.id}` as any);
                 }
               }}
             >
-              <Text style={styles.actionButtonPrimaryText}>
-                {evento.tipo === "amistoso" && "Aceitar"}
-                {evento.tipo === "aula" && "Aceitar"}
-                {evento.tipo === "clinica" && "Inscrever-se"}
-                {evento.tipo === "torneio" && "Inscrever-se"}
+              <Text style={[styles.actionButtonPrimaryText, evento.inscricao_status === "inscrito" && styles.actionButtonDisabledText]}>
+                {evento.inscricao_status === "inscrito" ? (
+                  "Inscrito"
+                ) : (
+                  <>
+                    {evento.tipo === "amistoso" && "Aceitar"}
+                    {evento.tipo === "aula" && "Aceitar"}
+                    {evento.tipo === "clinica" && "Inscrever-se"}
+                    {evento.tipo === "torneio" && "Ver mais"}
+                  </>
+                )}
               </Text>
-              <Ionicons name="chevron-forward" size={18} color="#FFF" />
+              <Ionicons name="chevron-forward" size={18} color="#6D4AFF" />
             </TouchableOpacity>
-          </View>
-        )}
-
-        {/* Badge de tipo */}
-        <View style={styles.tipoBadge}>
-          <Text style={styles.tipoBadgeText}>{getTipoLabel(evento.tipo)}</Text>
+            </>
+          )}
         </View>
-      </TouchableOpacity>
+
+        {/* Badge de tipo - REMOVIDO para evitar duplicação com título */}
+      </View>
     );
   }
 
@@ -1245,6 +1607,12 @@ const styles = StyleSheet.create({
     color: "#6B7280",
     fontWeight: "500",
   },
+  cardAlunosNovo: {
+    fontSize: 12,
+    color: "#6B7280",
+    fontWeight: "400",
+    marginTop: 4,
+  },
   secaoSobre: {
     marginBottom: 10,
   },
@@ -1314,7 +1682,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   precoValor: {
-    fontSize: 18,
+    fontSize: 14,
     fontWeight: "700",
     color: "#6D4AFF",
   },
@@ -1331,6 +1699,16 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "700",
     color: "#F59E0B",
+  },
+  inscritorContainer: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  inscritorText: {
+    fontSize: 13,
+    fontWeight: "500",
+    color: "#9CA3AF",
   },
   cardHeader: {
     flexDirection: "row",
@@ -1476,9 +1854,9 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   whatsappButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 50,
+    height: 50,
+    borderRadius: 25,
     backgroundColor: "#25D36620",
     justifyContent: "center",
     alignItems: "center",
@@ -1491,7 +1869,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    backgroundColor: "#6D4AFF",
+    borderWidth: 1.5,
+    borderColor: "#6D4AFF",
     paddingVertical: 12,
     paddingHorizontal: 20,
     borderRadius: 12,
@@ -1499,6 +1878,81 @@ const styles = StyleSheet.create({
   actionButtonPrimaryText: {
     fontSize: 15,
     fontWeight: "700",
-    color: "#FFF",
+    color: "#6D4AFF",
+  },
+  actionButtonDisabled: {
+    backgroundColor: "#fff",
+    opacity: 0.7,
+    borderWidth: 1.5,
+    borderColor: "#6D4AFF"
+  },
+  actionButtonDisabledText: {
+    color: "#6D4AFF",
+  },
+  verMaisButton: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: "#EEF2FF",
+    paddingVertical: 12,
+    paddingHorizontal: 20,
+    borderRadius: 12,
+  },
+  verMaisText: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#6D4AFF",
+  },
+  // ✅ ESTILOS PARA LAYOUT 2 COLUNAS
+  statusBadgeCompacto: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    backgroundColor: "#FFF",
+  },
+  statusBadgeTextCompacto: {
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  infoDuasColunas: {
+    flexDirection: "row",
+    gap: 16,
+    marginBottom: 8,
+  },
+  colunaEsquerda: {
+    flex: 1,
+    gap: 6,
+  },
+  colunaDireita: {
+    flex: 0.8,
+    gap: 6,
+  },
+  infoItemDuasCol: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  infoTextDuasCol: {
+    fontSize: 13,
+    color: "#4B5563",
+    fontWeight: "500",
+    flexShrink: 1,
+  },
+  divisorCompacto: {
+    height: 1,
+    backgroundColor: "#E5E7EB",
+    marginVertical: 8,
+  },
+  alunosLabel: {
+    fontSize: 13,
+    color: "#4B5563",
+    fontWeight: "500",
+    marginBottom: 8,
+  },
+  alunosContainer: {
+    gap: 2,
   },
 });

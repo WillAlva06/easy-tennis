@@ -8,11 +8,29 @@ import {
   Text,
   TouchableOpacity,
   View,
+  Image,
 } from "react-native";
 import AppHeader from "../components/AppHeader";
 import UpgradeModal from "@/components/UpgradeModalUniversal";
 import { supabase } from "../lib/supabase";
 import BottomTabBar from '@/components/BottomTabBar';
+import MatchCard from '@/components/MatchCard';
+
+// ✅ AVATARES COM IONICONS (sempre funcionam!)
+const AVATARES = [
+  { icon: "tennisball", color: "#6D4AFF", bg: "#F5F0FF" },
+  { icon: "trophy", color: "#10B981", bg: "#ECFDF5" },
+  { icon: "star", color: "#EF4444", bg: "#FEF2F2" },
+  { icon: "heart", color: "#EC4899", bg: "#FDF2F8" },
+  { icon: "flash", color: "#3B82F6", bg: "#EFF6FF" },
+  { icon: "flame", color: "#F59E0B", bg: "#FFFBEB" },
+  { icon: "rocket", color: "#8B5CF6", bg: "#FAF5FF" },
+  { icon: "diamond", color: "#14B8A6", bg: "#F0FDFA" },
+  { icon: "shield-checkmark", color: "#06B6D4", bg: "#ECFEFF" },
+  { icon: "medal", color: "#F97316", bg: "#FFF7ED" },
+  { icon: "sparkles", color: "#A855F7", bg: "#FAF5FF" },
+  { icon: "planet", color: "#6366F1", bg: "#EEF2FF" },
+];
 
 interface Match {
   id: string;
@@ -25,6 +43,11 @@ interface Match {
   match_type: string;
   match_date: string;
   status: string;
+  modalidade?: string;
+  parceiro_id?: string;
+  parceiro_nome?: string;
+  jogador3_id?: string;
+  jogador3_nome?: string;
 }
 
 interface HeadToHeadStats {
@@ -35,9 +58,9 @@ interface HeadToHeadStats {
   maiorSequenciaPlayer1: number;
   maiorSequenciaPlayer2: number;
   partidasPorTipo: {
-    amistoso: number;
-    torneio: number;
-    ranking: number;
+    amistoso: { p1: number; p2: number };
+    torneio: { p1: number; p2: number };
+    ranking: { p1: number; p2: number };
   };
 }
 
@@ -46,12 +69,12 @@ export default function HeadToHeadScreen() {
   const params = useLocalSearchParams();
   
   // Aceitar tanto player1/player2 quanto jogador1/jogador2
-  const player1 = Array.isArray(params.player1) 
-    ? params.player1[0] 
-    : params.player1 || params.jogador1;
-  const player2 = Array.isArray(params.player2) 
-    ? params.player2[0] 
-    : params.player2 || params.jogador2;
+  const player1 = (Array.isArray(params.player1) 
+  ? params.player1[0] 
+  : params.player1 || params.jogador1) as string;
+const player2 = (Array.isArray(params.player2) 
+  ? params.player2[0] 
+  : params.player2 || params.jogador2) as string;
 
   const [loading, setLoading] = useState(true);
   const [player1Data, setPlayer1Data] = useState<any>(null);
@@ -61,12 +84,73 @@ export default function HeadToHeadScreen() {
   const [isPremium, setIsPremium] = useState(false);
   const [checkingAccess, setCheckingAccess] = useState(true);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
+  const [playerAvatars, setPlayerAvatars] = useState<{ [key: string]: string | null }>({});
 
   useEffect(() => {
     if (player1 && player2) {
       loadData();
     }
   }, [player1, player2]);
+
+  // ✅ FUNÇÃO: Renderizar avatar ou foto
+  function renderAvatar(url: string | null | undefined, size: number = 100) {
+    // Se começa com "avatar_", é um ícone do Ionicons
+    if (url && url.startsWith("avatar_")) {
+      const index = parseInt(url.replace("avatar_", ""));
+      const avatar = AVATARES[index];
+      if (avatar) {
+        return (
+          <View
+            style={[
+              {
+                width: size,
+                height: size,
+                borderRadius: size / 2,
+                backgroundColor: avatar.bg,
+                justifyContent: "center",
+                alignItems: "center",
+                borderWidth: 3,
+                borderColor: "#FFF",
+              },
+            ]}
+          >
+            <Ionicons name={avatar.icon as any} size={size * 0.5} color={avatar.color} />
+          </View>
+        );
+      }
+    }
+
+    // ✅ CORRIGIDO: Se é uma URL normal (http, file, ou Supabase), mostrar imagem
+    if (url && (url.startsWith("http") || url.startsWith("file") || url.includes("supabase"))) {
+      return (
+        <Image
+          source={{ uri: url }}
+          style={{
+            width: size,
+            height: size,
+            borderRadius: size / 2,
+            borderWidth: 3,
+            borderColor: "#FFF",
+          }}
+        />
+      );
+    }
+    // Placeholder padrão com ícone
+    return (
+      <View
+        style={{
+          width: size,
+          height: size,
+          borderRadius: size / 2,
+          backgroundColor: "#F0F0F0",
+          justifyContent: "center",
+          alignItems: "center",
+        }}
+      >
+        <Ionicons name="person-circle-outline" size={100} color="#6D4AFF" />
+      </View>
+    );
+  }
 
   const loadData = async () => {
     try {
@@ -79,11 +163,11 @@ export default function HeadToHeadScreen() {
       if (user) {
         const { data: currentUserProfile } = await supabase
           .from("profiles")
-          .select("plano")
+          .select("plan_type")
           .eq("id", user.id)
           .single();
         
-        const userIsPremium = currentUserProfile?.plano === "premium" || currentUserProfile?.plano === "pro";
+        const userIsPremium = currentUserProfile?.plan_type === "premium";
         setIsPremium(userIsPremium);
         setCheckingAccess(false);
         
@@ -126,6 +210,44 @@ export default function HeadToHeadScreen() {
 
       setMatches(filteredMatches);
 
+      // Buscar avatares de todos os jogadores
+      const avatarMap: { [key: string]: string | null } = {};
+      for (const match of filteredMatches) {
+        if (!avatarMap[match.player1_id]) {
+          try {
+            const { data } = await supabase.from("profiles").select("foto_url").eq("id", match.player1_id).single();
+            avatarMap[match.player1_id] = data?.foto_url || null;
+          } catch (err) {
+            avatarMap[match.player1_id] = null;
+          }
+        }
+        if (!avatarMap[match.player2_id]) {
+          try {
+            const { data } = await supabase.from("profiles").select("foto_url").eq("id", match.player2_id).single();
+            avatarMap[match.player2_id] = data?.foto_url || null;
+          } catch (err) {
+            avatarMap[match.player2_id] = null;
+          }
+        }
+        if (match.parceiro_id && !avatarMap[match.parceiro_id]) {
+          try {
+            const { data } = await supabase.from("profiles").select("foto_url").eq("id", match.parceiro_id).single();
+            avatarMap[match.parceiro_id] = data?.foto_url || null;
+          } catch (err) {
+            avatarMap[match.parceiro_id] = null;
+          }
+        }
+        if (match.jogador3_id && !avatarMap[match.jogador3_id]) {
+          try {
+            const { data } = await supabase.from("profiles").select("foto_url").eq("id", match.jogador3_id).single();
+            avatarMap[match.jogador3_id] = data?.foto_url || null;
+          } catch (err) {
+            avatarMap[match.jogador3_id] = null;
+          }
+        }
+      }
+      setPlayerAvatars(avatarMap);
+
       const statsData = calculateStats(filteredMatches);
       setStats(statsData);
     } catch (error) {
@@ -159,10 +281,18 @@ export default function HeadToHeadScreen() {
       }
     });
 
+    // ✅ CORRIGIDO: Calcular vitórias por tipo de partida
+    const amistasoP1 = matchesData.filter((m) => m.match_type === "amistoso" && m.winner_id === player1).length;
+    const amistasoP2 = matchesData.filter((m) => m.match_type === "amistoso" && m.winner_id === player2).length;
+    const torneioP1 = matchesData.filter((m) => m.match_type === "torneio" && m.winner_id === player1).length;
+    const torneioP2 = matchesData.filter((m) => m.match_type === "torneio" && m.winner_id === player2).length;
+    const rankingP1 = matchesData.filter((m) => m.match_type === "ranking" && m.winner_id === player1).length;
+    const rankingP2 = matchesData.filter((m) => m.match_type === "ranking" && m.winner_id === player2).length;
+
     const partidasPorTipo = {
-      amistoso: matchesData.filter((m) => m.match_type === "amistoso").length,
-      torneio: matchesData.filter((m) => m.match_type === "torneio").length,
-      ranking: matchesData.filter((m) => m.match_type === "ranking").length,
+      amistoso: { p1: amistasoP1, p2: amistasoP2 },
+      torneio: { p1: torneioP1, p2: torneioP2 },
+      ranking: { p1: rankingP1, p2: rankingP2 },
     };
 
     return {
@@ -241,14 +371,8 @@ export default function HeadToHeadScreen() {
           <View style={styles.headerContent}>
             {/* JOGADOR 1 */}
             <View style={styles.playerContainer}>
-              <View style={[
-                styles.largePlayerCircle,
-                { borderColor: stats.vitoriasPlayer1 >= stats.vitoriasPlayer2 ? "#FFD700" : "#FFF" }
-              ]}>
-                <Text style={styles.largePlayerInitial}>
-                  {player1Data.name?.charAt(0).toUpperCase() || "?"}
-                </Text>
-              </View>
+              {/* ✅ CORRIGIDO: Usar renderAvatar() ao invés de apenas inicial */}
+              {renderAvatar(player1Data.foto_url, 100)}
               <Text style={styles.largePlayerName}>{player1Data.name}</Text>
               <Text style={styles.playerLocation}>
                 {player1Data.cidade || player1Data.city || "Cidade"}, {player1Data.estado || player1Data.state || "UF"}
@@ -286,14 +410,8 @@ export default function HeadToHeadScreen() {
 
             {/* JOGADOR 2 */}
             <View style={styles.playerContainer}>
-              <View style={[
-                styles.largePlayerCircle,
-                { borderColor: stats.vitoriasPlayer2 >= stats.vitoriasPlayer1 ? "#FFD700" : "#FFF" }
-              ]}>
-                <Text style={styles.largePlayerInitial}>
-                  {player2Data.name?.charAt(0).toUpperCase() || "?"}
-                </Text>
-              </View>
+              {/* ✅ CORRIGIDO: Usar renderAvatar() ao invés de apenas inicial */}
+              {renderAvatar(player2Data.foto_url, 100)}
               <Text style={styles.largePlayerName}>{player2Data.name}</Text>
               <Text style={styles.playerLocation}>
                 {player2Data.cidade || player2Data.city || "Cidade"}, {player2Data.estado || player2Data.state || "UF"}
@@ -348,11 +466,11 @@ export default function HeadToHeadScreen() {
           {/* Forehand */}
           <View style={styles.comparisonRow}>
             <Text style={styles.comparisonLeft}>
-              {player1Data.preferencia_mao || "Destro"}
+              {player1Data.forehand || player1Data.mao || player1Data.preferencia_mao || "Destro"}
             </Text>
             <Text style={styles.comparisonCenter}>Forehand</Text>
             <Text style={styles.comparisonRight}>
-              {player2Data.preferencia_mao || "Destro"}
+              {player2Data.forehand || player2Data.mao || player2Data.preferencia_mao || "Destro"}
             </Text>
           </View>
 
@@ -375,49 +493,54 @@ export default function HeadToHeadScreen() {
           {/* Card 1: Sequências */}
           <View style={styles.statCard}>
             <View style={styles.statCardHeader}>
-              <Ionicons name="flame" size={24} color="#FF6B6B" />
               <Text style={styles.statCardTitle}>Maior Sequência</Text>
             </View>
             <View style={styles.statCardContent}>
               <View style={styles.statCardRow}>
-                <Text style={styles.statCardPlayer}>{player1Data.name?.split(' ')[0]}</Text>
+                <Text style={styles.statCardPlayer}>{player1Data.name?.split(' ').slice(0, 3).join(' ')}</Text>
                 <Text style={styles.statCardValue}>{stats.maiorSequenciaPlayer1} vitórias</Text>
               </View>
               <View style={styles.statCardDivider} />
               <View style={styles.statCardRow}>
-                <Text style={styles.statCardPlayer}>{player2Data.name?.split(' ')[0]}</Text>
+                <Text style={styles.statCardPlayer}>{player2Data.name?.split(' ').slice(0, 3).join(' ')}</Text>
                 <Text style={styles.statCardValue}>{stats.maiorSequenciaPlayer2} vitórias</Text>
               </View>
             </View>
           </View>
 
-          {/* Card 2: Partidas por Tipo */}
+          {/* Card 2: Partidas por Tipo - ✅ CORRIGIDO */}
           <View style={styles.statCard}>
             <View style={styles.statCardHeader}>
-              <Ionicons name="stats-chart" size={24} color="#4ECDC4" />
               <Text style={styles.statCardTitle}>Partidas por Tipo</Text>
             </View>
             <View style={styles.statCardContent}>
-              <View style={styles.statTypeRow}>
-                <View style={styles.statTypeBadge}>
-                  <Ionicons name="tennisball" size={16} color="#6D4AFF" />
+              {/* Amistosos */}
+              <View style={styles.statTypeComparisonRow}>
+                <Text style={styles.statTypeValue}>{stats.partidasPorTipo.amistoso.p1}</Text>
+                <View style={[styles.statTypeBadge, { backgroundColor: "#6D4AFF" }]}>
                   <Text style={styles.statTypeLabel}>Amistosos</Text>
                 </View>
-                <Text style={styles.statTypeValue}>{stats.partidasPorTipo.amistoso}</Text>
+                <Text style={styles.statTypeValue}>{stats.partidasPorTipo.amistoso.p2}</Text>
               </View>
-              <View style={styles.statTypeRow}>
-                <View style={styles.statTypeBadge}>
-                  <Ionicons name="trophy" size={16} color="#FFD700" />
+              <View style={styles.statCardDivider} />
+
+              {/* Torneios */}
+              <View style={styles.statTypeComparisonRow}>
+                <Text style={styles.statTypeValue}>{stats.partidasPorTipo.torneio.p1}</Text>
+                <View style={[styles.statTypeBadge, { backgroundColor: "#10B981" }]}>
                   <Text style={styles.statTypeLabel}>Torneios</Text>
                 </View>
-                <Text style={styles.statTypeValue}>{stats.partidasPorTipo.torneio}</Text>
+                <Text style={styles.statTypeValue}>{stats.partidasPorTipo.torneio.p2}</Text>
               </View>
-              <View style={styles.statTypeRow}>
-                <View style={styles.statTypeBadge}>
-                  <Ionicons name="podium" size={16} color="#FF6B6B" />
+              <View style={styles.statCardDivider} />
+
+              {/* Rankings */}
+              <View style={styles.statTypeComparisonRow}>
+                <Text style={styles.statTypeValue}>{stats.partidasPorTipo.ranking.p1}</Text>
+                <View style={[styles.statTypeBadge, { backgroundColor: "#880E70" }]}>
                   <Text style={styles.statTypeLabel}>Rankings</Text>
                 </View>
-                <Text style={styles.statTypeValue}>{stats.partidasPorTipo.ranking}</Text>
+                <Text style={styles.statTypeValue}>{stats.partidasPorTipo.ranking.p2}</Text>
               </View>
             </View>
           </View>
@@ -425,52 +548,26 @@ export default function HeadToHeadScreen() {
 
         {/* HISTÓRICO DE PARTIDAS */}
         {matches.length > 0 && (
-          <View style={styles.historySection}>
-            <Text style={styles.sectionTitle}>Histórico de Confrontos</Text>
-            {matches.map((match, index) => {
-              const isPlayer1Winner = match.winner_id === player1;
-              return (
-                <View key={match.id} style={styles.matchCard}>
-                  <View style={styles.matchHeader}>
-                    <View style={styles.matchTypeBadge}>
-                      <Text style={styles.matchTypeText}>
-                        {match.match_type === 'amistoso' && '🎾 Amistoso'}
-                        {match.match_type === 'torneio' && '🏆 Torneio'}
-                        {match.match_type === 'ranking' && '📊 Ranking'}
-                      </Text>
-                    </View>
-                    <Text style={styles.matchDate}>
-                      {new Date(match.match_date).toLocaleDateString('pt-BR')}
-                    </Text>
-                  </View>
-                  <View style={styles.matchContent}>
-                    <View style={styles.matchPlayer}>
-                      <Text style={[
-                        styles.matchPlayerName,
-                        isPlayer1Winner && styles.matchWinner
-                      ]}>
-                        {player1Data.name}
-                      </Text>
-                      {isPlayer1Winner && (
-                        <Ionicons name="trophy" size={16} color="#FFD700" />
-                      )}
-                    </View>
-                    <Text style={styles.matchScore}>{match.score}</Text>
-                    <View style={styles.matchPlayer}>
-                      {!isPlayer1Winner && (
-                        <Ionicons name="trophy" size={16} color="#FFD700" />
-                      )}
-                      <Text style={[
-                        styles.matchPlayerName,
-                        !isPlayer1Winner && styles.matchWinner
-                      ]}>
-                        {player2Data.name}
-                      </Text>
-                    </View>
-                  </View>
+          <View style={styles.matchesSection}>
+            <Text style={styles.matchesSectionTitle}>Últimas Partidas</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.matchesScrollContent}
+            >
+              {matches.map((match) => (
+                <View key={match.id} style={styles.matchCardWrapper}>
+                  <MatchCard
+                    match={match}
+                    userId={typeof player1 === 'string' ? player1 : player1?.[0]}
+                    showActions={false}
+                    showShareButton={false}
+                    showHeadToHead={false}
+                    playerAvatars={playerAvatars}
+                  />
                 </View>
-              );
-            })}
+              ))}
+            </ScrollView>
           </View>
         )}
 
@@ -544,28 +641,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flex: 1,
   },
-  largePlayerCircle: {
-    width: 100,
-    height: 100,
-    borderRadius: 50,
-    backgroundColor: "rgba(255, 255, 255, 0.2)",
-    borderWidth: 3,
-    borderColor: "#FFF",
-    justifyContent: "center",
-    alignItems: "center",
-    marginBottom: 12,
-  },
-  largePlayerInitial: {
-    fontSize: 40,
-    fontWeight: "800",
-    color: "#FFF",
-  },
   largePlayerName: {
     fontSize: 16,
     fontWeight: "700",
     color: "#FFF",
     textAlign: "center",
     marginBottom: 4,
+    marginTop: 12,
   },
   playerLocation: {
     fontSize: 12,
@@ -699,9 +781,10 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   equipmentTitle: {
-    fontSize: 16,
+    textAlign: "center",
+    fontSize: 18,
     fontWeight: "700",
-    color: "#333",
+    color: "#6D4AFF",
   },
   comparisonRow: {
     flexDirection: "row",
@@ -749,15 +832,15 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   statCardHeader: {
-    flexDirection: "row",
+    justifyContent: "center",
     alignItems: "center",
-    gap: 12,
     marginBottom: 16,
   },
   statCardTitle: {
-    fontSize: 16,
+    textAlign: "center",
+    fontSize: 18,
     fontWeight: "700",
-    color: "#333",
+    color: "#6D4AFF",
   },
   statCardContent: {
     gap: 12,
@@ -781,26 +864,33 @@ const styles = StyleSheet.create({
     height: 1,
     backgroundColor: "#E5E7EB",
   },
-  statTypeRow: {
+  // ✅ NOVO: Estilos para comparação de tipos de partida
+  statTypeComparisonRow: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    paddingVertical: 8,
+    paddingVertical: 12,
   },
   statTypeBadge: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
+    backgroundColor: "#6D4AFF",
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 20,
   },
   statTypeLabel: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#666",
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#FFF",
   },
   statTypeValue: {
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: "700",
     color: "#333",
+    minWidth: 30,
+    textAlign: "center",
   },
   historySection: {
     padding: 16,
@@ -829,15 +919,16 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   matchTypeBadge: {
-    backgroundColor: "#F5F6FA",
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 6,
   },
   matchTypeText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#666",
+    fontSize: 10,
+    fontWeight: "700",
+    color: "#FFF",
+    textTransform: "uppercase",
+    letterSpacing: 0.5,
   },
   matchDate: {
     fontSize: 12,
@@ -847,6 +938,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    gap: 12,
   },
   matchPlayer: {
     flex: 1,
@@ -855,6 +947,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   matchPlayerName: {
+    flex: 1,
     fontSize: 14,
     fontWeight: "600",
     color: "#666",
@@ -905,5 +998,171 @@ const styles = StyleSheet.create({
     color: "#999",
     textAlign: "center",
     lineHeight: 20,
+  },
+  // ✅ NOVO: Estilos para os novos match cards (do atleta/[id].tsx)
+  matchCardNew: {
+    backgroundColor: "#FFF",
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+    position: "relative",
+  },
+  badgeContainer: {
+    position: "absolute",
+    top: 12,
+    left: 12,
+    zIndex: 10,
+  },
+  cardHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: 12,
+  },
+  typeBadgeNew: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 24,
+  },
+  typeBadgeTextNew: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#FFF",
+  },
+  scoreContainerNew: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 8,
+    padding: 6,
+    marginBottom: 6,
+    borderWidth: 1,
+    borderColor: "#ffffff",
+    marginTop: 36,
+  },
+  scoreRowNew: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: 2,
+  },
+  playerNameContainerNew: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    flex: 1,
+  },
+  playerNameVencedorNew: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#6D4AFF",
+  },
+  playerNameNew: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#1F2937",
+  },
+  scoreBoxesNew: {
+    flexDirection: "row",
+    gap: 6,
+  },
+  scoreBoxNew: {
+    width: 40,
+    height: 40,
+    borderRadius: 8,
+    backgroundColor: "#ffffff",
+    justifyContent: "center",
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+  },
+  scoreBoxVencedorNew: {
+    backgroundColor: "#C4B5FD",
+    borderColor: "#A78BFA",
+  },
+  scoreBoxPerdedorNew: {
+    backgroundColor: "#ffffff",
+  },
+  scoreTextNew: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#1F2937",
+  },
+  dividerNew: {
+    height: 1,
+    backgroundColor: "#E5E7EB",
+    marginVertical: 2,
+  },
+  matchDateContainerNew: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: "#ffffff",
+  },
+  matchDateTextNew: {
+    fontSize: 12,
+    color: "#9CA3AF",
+  },
+  headToHeadButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    backgroundColor: "#efedf8",
+    paddingVertical: 10,
+    borderRadius: 20,
+    marginVertical: 12,
+  },
+  headToHeadText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: "#6D4AFF",
+  },
+  infoContainer: {
+    flexDirection: "row",
+    gap: 12,
+  },
+  infoItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  infoTexto: {
+    fontSize: 12,
+    color: "#9CA3AF",
+  },
+  infoContainerBottom: {
+    flexDirection: "row",
+    gap: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: "#E5E7EB",
+    marginTop: 12,
+  },
+  // Estilos da seção de matches (igual ao profile)
+  matchesSection: {
+    backgroundColor: "#FFF",
+    borderRadius: 16,
+    padding: 20,
+    marginHorizontal: 16,
+    marginBottom: 16,
+  },
+  matchesSectionTitle: {
+    fontSize: 20,
+    fontWeight: "700",
+    color: "#6D4AFF",
+    marginBottom: 16,
+    textAlign: "center",
+  },
+  matchesScrollContent: {
+    paddingRight: 16,
+    gap: 12,
+  },
+  matchCardWrapper: {
+    width: 310,
   },
 });

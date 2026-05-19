@@ -4,7 +4,7 @@ import { supabase } from "../lib/supabase";
 import { useAuth } from "../context/AuthContext";
 
 interface CreatePaymentParams {
-  planType: "jogador" | "jogador_anual" | "loja" | "loja_anual" | "academia" | "academia_anual" | "professor" | "professor_anual" | "servico" | "servico_anual";
+  planType: "premium" | "premium_anual" | "loja" | "loja_anual" | "academia" | "academia_anual" | "professor" | "professor_anual" | "servico" | "servico_anual";
   amount: number;
 }
 

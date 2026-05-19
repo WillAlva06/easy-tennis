@@ -77,6 +77,7 @@ export default function NotificacoesScreen() {
         prev.map((n) => (n.id === id ? { ...n, lida: true } : n))
       );
     } catch (error) {
+      console.error("Erro ao marcar como lida:", error);
     }
   }
 
@@ -111,56 +112,79 @@ export default function NotificacoesScreen() {
       marcarComoLida(notificacao.id);
     }
 
-    // Navegar baseado no tipo
-    switch (notificacao.tipo) {
-      case "partida_ranking":
-      case "partida_pendente":
-      case "partida_confirmada":
-      case "partida_contestada":
-      case "partida_torneio":
-        // Ir para feed de partidas
-        router.push("/feed-partidas" as any);
-        break;
-      
-      case "ranking_aprovado":
-        // Ir para o ranking específico
-        if (notificacao.data?.ranking_id) {
-          router.push(`/rankings/${notificacao.data.ranking_id}` as any);
-        }
-        break;
-      
-      case "level_up":
-        // Ir para o perfil
-        router.push("/(tabs)/menu" as any);
-        break;
-      
-      case "elo_atualizado":
-        // Ir para o perfil (mostra ELO)
-        router.push("/(tabs)/profile" as any);
-        break;
-      
-      case "convite_aula":
-        if (notificacao.data?.convite_id) {
-          router.push(`/convite/${notificacao.data.convite_id}` as any);
-        }
-        break;
-      
-      case "promocao":
-        if (notificacao.data?.empresa_id) {
-          router.push(`/empresa/${notificacao.data.empresa_id}` as any);
-        }
-        break;
-      
-      case "reserva_nova":
-      case "reserva_confirmada":
-      case "reserva_cancelada":
-        // Ir para agenda
-        router.push("/(tabs)/agenda" as any);
-        break;
-      
-      default:
-        // Para outros tipos, apenas marcar como lida
-        break;
+    // ✅ CORRIGIDO: Adicionar try/catch para capturar erros de navegação
+    try {
+      // Navegar baseado no tipo
+      switch (notificacao.tipo) {
+        case "partida_ranking":
+        case "partida_pendente":
+        case "partida_confirmada":
+        case "partida_contestada":
+        case "partida_torneio":
+          // Ir para feed de partidas
+          router.push("/feed-partidas" as any);
+          break;
+        
+        case "ranking_aprovado":
+          // ✅ CORRIGIDO: Validar se ranking_id existe e é válido
+          if (notificacao.data?.ranking_id && typeof notificacao.data.ranking_id === 'string') {
+            router.push(`/rankings/${notificacao.data.ranking_id}` as any);
+          } else {
+            // Fallback: ir para lista de rankings
+            router.push("/rankings" as any);
+          }
+          break;
+        
+        case "level_up":
+          // Ir para o perfil
+          router.push("/(tabs)/menu" as any);
+          break;
+        
+        case "elo_atualizado":
+          // Ir para o perfil (mostra ELO)
+          router.push("/(tabs)/profile" as any);
+          break;
+        
+        case "convite_aula":
+          // ✅ CORRIGIDO: Validar se convite_id existe
+          if (notificacao.data?.convite_id && typeof notificacao.data.convite_id === 'string') {
+            router.push(`/convite/${notificacao.data.convite_id}` as any);
+          } else {
+            // Fallback: ir para feed de partidas
+            router.push("/feed-partidas" as any);
+          }
+          break;
+        
+        case "promocao":
+          // ✅ CORRIGIDO: Validar se empresa_id existe
+          if (notificacao.data?.empresa_id && typeof notificacao.data.empresa_id === 'string') {
+            router.push(`/empresa/${notificacao.data.empresa_id}` as any);
+          } else {
+            // Fallback: ir para lista de lojas
+            router.push("/lojas" as any);
+          }
+          break;
+        
+        case "reserva_nova":
+        case "reserva_confirmada":
+        case "reserva_cancelada":
+          // Ir para eventos
+          router.push("/(tabs)/eventos" as any);
+          break;
+        
+        default:
+          // Para outros tipos, apenas marcar como lida (sem navegação)
+          console.log('⚠️ Tipo de notificação desconhecido:', notificacao.tipo);
+          break;
+      }
+    } catch (error) {
+      // ✅ NOVO: Capturar erros de navegação e mostrar mensagem amigável
+      console.error('❌ Erro ao navegar:', error);
+      Alert.alert(
+        'Erro',
+        'Não foi possível abrir esta notificação. Tente novamente mais tarde.',
+        [{ text: 'OK' }]
+      );
     }
   }
 
@@ -261,7 +285,7 @@ export default function NotificacoesScreen() {
 
     return (
       <TouchableOpacity
-        style={[styles.card, !item.lida && styles.cardUnread]}
+        style={[styles.card, !item.lida && styles.cardUnread, item.lida && styles.cardRead]}
         onPress={() => handleNotificacaoPress(item)}
         activeOpacity={0.7}
       >
@@ -273,7 +297,7 @@ export default function NotificacoesScreen() {
           />
         )}
 
-        <View style={styles.cardContent}>
+        <View style={[styles.cardContent, item.lida && { backgroundColor: "#F9FAFB" }]}>
           <View style={styles.iconContainer}>
             <View
               style={[
@@ -469,11 +493,17 @@ const styles = StyleSheet.create({
   cardUnread: {
     borderLeftWidth: 4,
     borderLeftColor: "#6D4AFF",
+    backgroundColor: "#FFF",
+  },
+  cardRead: {
+    borderLeftWidth: 4,
+    borderLeftColor: "#D1D5DB",
   },
   cardContent: {
     flexDirection: "row",
     alignItems: "center",
     padding: 16,
+    backgroundColor: "#FFF",
   },
 
   // IMAGEM PROMOÇÃO

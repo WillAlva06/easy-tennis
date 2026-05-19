@@ -221,10 +221,20 @@ export default function MeusRankingsScreen() {
           <TouchableOpacity
             style={styles.actionButton}
             onPress={() =>
+              router.push(`/rankings/${item.id}` as any)
+            }
+          >
+            <Ionicons name="list-outline" size={18} color="#7D3CFF" />
+            <Text style={styles.actionButtonText}>Ver Tabela</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.actionButton}
+            onPress={() =>
               router.push(`/empresa/academia/ranking/${item.id}/gerenciar` as any)
             }
           >
-            <Ionicons name="settings-outline" size={20} color="#7D3CFF" />
+            <Ionicons name="settings-outline" size={16} color="#7D3CFF" />
             <Text style={styles.actionButtonText}>Gerenciar</Text>
           </TouchableOpacity>
 
@@ -234,7 +244,7 @@ export default function MeusRankingsScreen() {
           >
             <Ionicons
               name={item.status === "ativo" ? "pause-circle-outline" : "play-circle-outline"}
-              size={20}
+              size={18}
               color="#FF6B6B"
             />
             <Text style={styles.actionButtonText}>
@@ -246,7 +256,7 @@ export default function MeusRankingsScreen() {
             style={styles.actionButton}
             onPress={() => handleDeleteRanking(item.id, item.nome)}
           >
-            <Ionicons name="trash-outline" size={20} color="#FF6B6B" />
+            <Ionicons name="trash-outline" size={16} color="#FF6B6B" />
             <Text style={[styles.actionButtonText, { color: "#FF6B6B" }]}>
               Excluir
             </Text>
@@ -314,7 +324,8 @@ export default function MeusRankingsScreen() {
             </TouchableOpacity>
           </>
         )}
-      </View>    </View>
+      </View>
+    </View>
   );
 }
 
@@ -426,14 +437,14 @@ const styles = StyleSheet.create({
   actionButton: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 2,
     paddingVertical: 8,
-    paddingHorizontal: 12,
+    paddingHorizontal: 6,
   },
   actionButtonText: {
-    fontSize: 14,
+    fontSize: 12,
     color: "#7D3CFF",
-    fontWeight: "500",
+    fontWeight: "600",
   },
   emptyContainer: {
     flex: 1,

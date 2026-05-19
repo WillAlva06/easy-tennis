@@ -52,11 +52,11 @@ export function usePremiumLimits(): PremiumLimits {
       // Buscar perfil do usuário
       const { data: profile } = await supabase
         .from('profiles')
-        .select('plan')
+        .select('plan_type')
         .eq('id', user.id)
         .single();
 
-      const isPremium = profile?.plan === 'premium';
+      const isPremium = profile?.plan_type === 'premium';
 
       if (isPremium) {
         // Premium: tudo liberado

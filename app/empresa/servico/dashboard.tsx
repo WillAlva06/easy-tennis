@@ -13,6 +13,8 @@ import {
   View,
 } from "react-native";
 import { supabase } from "../../../lib/supabase";
+import { WelcomeEmpresaModal } from "../../../components/WelcomeEmpresaModal";
+import { useAuth } from "../../../context/AuthContext";
 
 interface Stats {
   visualizacoes: number;
@@ -22,6 +24,7 @@ interface Stats {
 }
 
 export default function ServicoDashboardScreen() {
+  const { user } = useAuth();
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [servicoName, setServicoName] = useState("Profissional");

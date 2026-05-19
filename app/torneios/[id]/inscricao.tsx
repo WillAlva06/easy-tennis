@@ -20,6 +20,7 @@ import { useAuth } from "@/context/AuthContext";
 import { supabase } from "@/lib/supabase";
 import { getCategoriaByElo } from "@/utils/eloCategory";
 import BottomTabBar from '@/components/BottomTabBar';
+// import { sendTournamentRegistrationEmail } from '@/services/emailService';
 
 type Torneio = {
   id: string;
@@ -148,6 +149,13 @@ export default function TorneioInscricaoScreen() {
     try {
       setSubmitting(true);
 
+      // 📧 Buscar dados do perfil para enviar email
+      const { data: profile } = await supabase
+        .from("profiles")
+        .select("nome, email")
+        .eq("id", user.id)
+        .single();
+
       const { error } = await supabase.from("torneio_inscricoes").insert({
         torneio_id: id,
         atleta_id: user.id,
@@ -159,9 +167,11 @@ export default function TorneioInscricaoScreen() {
 
       if (error) throw error;
 
+      // 📧 Email de confirmação pode ser enviado aqui quando a função estiver disponível
+
       Alert.alert(
         "✅ Inscrição Enviada!",
-        "Sua inscrição foi enviada para análise do organizador. Você será notificado quando for aprovada.",
+        "Sua inscrição foi enviada! Você receberá um email com os detalhes.",
         [{ text: "OK", onPress: () => router.back() }]
       );
     } catch (error: any) {

@@ -74,7 +74,7 @@ export default function EmpresaDetalheScreen() {
     if (!empresa?.telefone) return;
     
     const telefone = empresa.telefone.replace(/\D/g, "");
-    const mensagem = `Olá ${empresa.name}! Vi seu perfil no Easy Tennis e gostaria de saber mais.`;
+    const mensagem = `Olá, ${empresa.name}! Vi seu perfil no +Tennis e gostaria de saber mais.`;
     const url = `https://wa.me/55${telefone}?text=${encodeURIComponent(mensagem)}`;
     
     Linking.openURL(url);

@@ -1,4 +1,13 @@
-// components/DateTimePickerModal.tsx
+// components/DatePickerModal.tsx
+// Componente unificado que substitui DatePickerModal.tsx e DateTimePickerModal.tsx
+// Use a prop `showTime` para habilitar o seletor de horário.
+//
+// Exemplos de uso:
+//   <DatePickerModal ... />                              → só data (sem restrição de datas)
+//   <DatePickerModal showTime ... />                     → data + horário (sem restrição)
+//   <DatePickerModal maximumDate={new Date()} ... />     → bloqueia datas futuras (apenas passado/hoje)
+//   <DatePickerModal minimumDate={new Date()} ... />     → bloqueia datas passadas (apenas futuro/hoje)
+
 import React, { useState } from 'react';
 import {
   Modal,
@@ -16,7 +25,12 @@ interface DatePickerModalProps {
   onClose: () => void;
   onConfirm: (date: Date) => void;
   initialDate?: Date;
+  /** Data mínima permitida. Datas anteriores ficam desabilitadas. */
   minimumDate?: Date;
+  /** Data máxima permitida. Datas posteriores ficam desabilitadas. */
+  maximumDate?: Date;
+  /** Se true, exibe o seletor de hora e minuto além do calendário. */
+  showTime?: boolean;
 }
 
 export default function DatePickerModal({
@@ -24,11 +38,15 @@ export default function DatePickerModal({
   onClose,
   onConfirm,
   initialDate = new Date(),
-  minimumDate = new Date(),
+  minimumDate,
+  maximumDate,
+  showTime = false,
 }: DatePickerModalProps) {
   const [selectedDate, setSelectedDate] = useState(initialDate);
   const [currentMonth, setCurrentMonth] = useState(initialDate.getMonth());
   const [currentYear, setCurrentYear] = useState(initialDate.getFullYear());
+  const [hora, setHora] = useState(initialDate.getHours().toString().padStart(2, '0'));
+  const [minuto, setMinuto] = useState(initialDate.getMinutes().toString().padStart(2, '0'));
 
   const monthNames = [
     'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
@@ -50,19 +68,21 @@ export default function DatePickerModal({
     const firstDay = getFirstDayOfMonth(currentMonth, currentYear);
     const days: (number | null)[] = [];
 
-    // Preencher dias vazios no início
     for (let i = 0; i < firstDay; i++) {
       days.push(null);
     }
-
-    // Preencher dias do mês
     for (let i = 1; i <= daysInMonth; i++) {
       days.push(i);
     }
 
     const weeks: (number | null)[][] = [];
     for (let i = 0; i < days.length; i += 7) {
-      weeks.push(days.slice(i, i + 7));
+      const week = days.slice(i, i + 7);
+      // Preencher com null até ter 7 dias
+      while (week.length < 7) {
+        week.push(null);
+      }
+      weeks.push(week);
     }
 
     return weeks.map((week, weekIndex) => (
@@ -78,7 +98,21 @@ export default function DatePickerModal({
             currentYear === selectedDate.getFullYear();
 
           const dateToCheck = new Date(currentYear, currentMonth, day);
-          const isDisabled = dateToCheck < minimumDate;
+          dateToCheck.setHours(0, 0, 0, 0);
+
+          // Lógica flexível: usa minimumDate e/ou maximumDate se fornecidos.
+          // Se nenhum for fornecido, nenhuma data é bloqueada.
+          let isDisabled = false;
+          if (minimumDate) {
+            const minD = new Date(minimumDate);
+            minD.setHours(0, 0, 0, 0);
+            if (dateToCheck < minD) isDisabled = true;
+          }
+          if (maximumDate) {
+            const maxD = new Date(maximumDate);
+            maxD.setHours(0, 0, 0, 0);
+            if (dateToCheck > maxD) isDisabled = true;
+          }
 
           return (
             <TouchableOpacity
@@ -91,8 +125,12 @@ export default function DatePickerModal({
               onPress={() => {
                 if (!isDisabled) {
                   const newDate = new Date(currentYear, currentMonth, day);
-                  newDate.setHours(0);
-                  newDate.setMinutes(0);
+                  if (showTime) {
+                    newDate.setHours(parseInt(hora) || 0);
+                    newDate.setMinutes(parseInt(minuto) || 0);
+                  } else {
+                    newDate.setHours(0, 0, 0, 0);
+                  }
                   setSelectedDate(newDate);
                 }
               }}
@@ -134,8 +172,12 @@ export default function DatePickerModal({
 
   function handleConfirm() {
     const finalDate = new Date(selectedDate);
-    finalDate.setHours(0);
-    finalDate.setMinutes(0);
+    if (showTime) {
+      finalDate.setHours(parseInt(hora) || 0);
+      finalDate.setMinutes(parseInt(minuto) || 0);
+    } else {
+      finalDate.setHours(0, 0, 0, 0);
+    }
     onConfirm(finalDate);
     onClose();
   }
@@ -176,7 +218,41 @@ export default function DatePickerModal({
             {renderCalendar()}
           </ScrollView>
 
-
+          {/* Seletor de horário — exibido apenas quando showTime=true */}
+          {showTime && (
+            <View style={styles.timeSection}>
+              <Text style={styles.timeLabel}>Horário:</Text>
+              <View style={styles.timeInputs}>
+                <TextInput
+                  style={styles.timeInput}
+                  value={hora}
+                  onChangeText={(text) => {
+                    if (text.length <= 2 && /^\d*$/.test(text)) {
+                      const num = parseInt(text) || 0;
+                      if (num <= 23) setHora(text);
+                    }
+                  }}
+                  keyboardType="number-pad"
+                  maxLength={2}
+                  placeholder="HH"
+                />
+                <Text style={styles.timeSeparator}>:</Text>
+                <TextInput
+                  style={styles.timeInput}
+                  value={minuto}
+                  onChangeText={(text) => {
+                    if (text.length <= 2 && /^\d*$/.test(text)) {
+                      const num = parseInt(text) || 0;
+                      if (num <= 59) setMinuto(text);
+                    }
+                  }}
+                  keyboardType="number-pad"
+                  maxLength={2}
+                  placeholder="MM"
+                />
+              </View>
+            </View>
+          )}
 
           {/* Botões */}
           <View style={styles.buttons}>
@@ -199,15 +275,15 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0, 0, 0, 0.5)',
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 20,
+    padding: 16,
   },
   modal: {
     backgroundColor: '#FFF',
     borderRadius: 16,
-    padding: 20,
+    padding: 16,
     width: '100%',
-    maxWidth: 400,
-    maxHeight: '80%',
+    maxWidth: 420,
+    maxHeight: '85%',
   },
   header: {
     flexDirection: 'row',
@@ -225,11 +301,12 @@ const styles = StyleSheet.create({
   },
   weekRow: {
     flexDirection: 'row',
-    justifyContent: 'space-around',
+    justifyContent: 'space-between',
+    gap: 4,
     marginBottom: 8,
   },
   dayCell: {
-    width: 40,
+    flex: 1,
     height: 40,
     justifyContent: 'center',
     alignItems: 'center',

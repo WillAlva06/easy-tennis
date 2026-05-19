@@ -66,13 +66,13 @@ export function usePremium() {
     try {
       const { data, error } = await supabase
         .from("profiles")
-        .select("plano, plano_expira_em")
+        .select(', plano_expira_em'))
         .eq("id", user?.id)
         .single();
 
       if (error) throw error;
 
-      const premium = data?.plano === "premium" || data?.plano === "pro";
+      const premium = data?.plan_type === "premium" || data?.plan_type === "pro";
       
       // Verificar se não expirou
       let premiumAtivo = premium;

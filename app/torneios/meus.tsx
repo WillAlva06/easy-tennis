@@ -1,4 +1,4 @@
-// app/torneios/meus.tsx
+// app/torneios/meus.tsx - VERSÃO MELHORADA
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
@@ -7,6 +7,7 @@ import {
   FlatList,
   Image,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -23,13 +24,16 @@ type Inscricao = {
   status: string;
   valor_pago: number;
   data_inscricao: string;
+  tipo_inscricao: string;
   torneio: {
     id: string;
     nome: string;
     data_inicio: string;
     data_fim: string;
     local: string;
-    foto: string | null;
+    config: {
+      foto?: string;
+    };
     status: string;
     empresa: {
       nome: string;
@@ -37,16 +41,20 @@ type Inscricao = {
   };
 };
 
+type FiltroStatus = "todos" | "pendente" | "aprovado" | "recusado";
+type FiltroTempo = "proximos" | "em_andamento" | "finalizados";
+
 export default function MeusTorneiosScreen() {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [inscricoes, setInscricoes] = useState<Inscricao[]>([]);
-  const [filtro, setFiltro] = useState<"todos" | "pendente" | "aprovado">("todos");
+  const [filtroStatus, setFiltroStatus] = useState<FiltroStatus>("todos");
+  const [filtroTempo, setFiltroTempo] = useState<FiltroTempo>("proximos");
 
   useEffect(() => {
     carregarInscricoes();
-  }, [filtro]);
+  }, [filtroStatus, filtroTempo]);
 
   async function carregarInscricoes() {
     try {
@@ -62,7 +70,7 @@ export default function MeusTorneiosScreen() {
       }
 
       let query = supabase
-        .from("inscricoes_torneios")
+        .from("torneio_inscricoes")
         .select(
           `
           *,
@@ -72,17 +80,17 @@ export default function MeusTorneiosScreen() {
             data_inicio,
             data_fim,
             local,
-            foto,
+            config,
             status,
-            empresa:profiles!empresa_id(nome)
+            empresa:empresas!empresa_id(nome)
           )
         `
         )
         .eq("jogador_id", user.id)
         .order("data_inscricao", { ascending: false });
 
-      if (filtro !== "todos") {
-        query = query.eq("status", filtro);
+      if (filtroStatus !== "todos") {
+        query = query.eq("status", filtroStatus);
       }
 
       const { data, error } = await query;
@@ -91,8 +99,8 @@ export default function MeusTorneiosScreen() {
         return;
       }
 
-      // Processar dados
-      const inscricoesProcessadas = (data || []).map((i: any) => ({
+      // Processar dados e filtrar por tempo
+      let inscricoesProcessadas = (data || []).map((i: any) => ({
         ...i,
         torneio: {
           ...i.torneio,
@@ -101,6 +109,24 @@ export default function MeusTorneiosScreen() {
             : i.torneio.empresa,
         },
       }));
+
+      // Filtrar por tempo
+      const hoje = new Date();
+      hoje.setHours(0, 0, 0, 0);
+
+      inscricoesProcessadas = inscricoesProcessadas.filter((i) => {
+        const dataInicio = new Date(i.torneio.data_inicio);
+        const dataFim = new Date(i.torneio.data_fim);
+
+        if (filtroTempo === "proximos") {
+          return dataInicio >= hoje;
+        } else if (filtroTempo === "em_andamento") {
+          return dataInicio <= hoje && dataFim >= hoje;
+        } else if (filtroTempo === "finalizados") {
+          return dataFim < hoje;
+        }
+        return true;
+      });
 
       setInscricoes(inscricoesProcessadas);
     } catch (error) {
@@ -123,7 +149,6 @@ export default function MeusTorneiosScreen() {
   }
 
   function formatarCategoria(cat: string): string {
-    // Formato: genero_tipo_nivel ou custom_id_nome
     if (cat.startsWith("custom_")) {
       const partes = cat.split("_");
       return partes.slice(2).join(" ");
@@ -153,11 +178,11 @@ export default function MeusTorneiosScreen() {
 
   function getStatusColor(status: string): string {
     switch (status) {
-      case "aprovado":
+      case "aprovada":
         return "#34C759";
       case "pendente":
         return "#FF9500";
-      case "recusado":
+      case "recusada":
         return "#FF3B30";
       default:
         return "#999";
@@ -166,26 +191,64 @@ export default function MeusTorneiosScreen() {
 
   function getStatusLabel(status: string): string {
     switch (status) {
-      case "aprovado":
-        return "Aprovado";
+      case "aprovada":
+        return "✓ Aprovado";
       case "pendente":
-        return "Pendente";
-      case "recusado":
-        return "Recusado";
+        return "⏳ Pendente";
+      case "recusada":
+        return "✕ Recusado";
       default:
         return status;
     }
   }
 
+  function getStatusIcon(status: string): string {
+    switch (status) {
+      case "aprovada":
+        return "checkmark-circle";
+      case "pendente":
+        return "time-outline";
+      case "recusada":
+        return "close-circle";
+      default:
+        return "help-circle";
+    }
+  }
+
+  function getTipoInscricaoLabel(tipo: string): string {
+    switch (tipo) {
+      case "simples":
+        return "Simples";
+      case "duplas":
+        return "Duplas";
+      case "ambos":
+        return "Ambos";
+      default:
+        return tipo;
+    }
+  }
+
   function renderInscricao({ item }: { item: Inscricao }) {
+    const dataInicio = new Date(item.torneio.data_inicio);
+    const dataFim = new Date(item.torneio.data_fim);
+    const hoje = new Date();
+    
+    let statusTempo = "Próximo";
+    if (dataInicio <= hoje && dataFim >= hoje) {
+      statusTempo = "Em andamento";
+    } else if (dataFim < hoje) {
+      statusTempo = "Finalizado";
+    }
+
     return (
       <TouchableOpacity
         style={styles.inscricaoCard}
         onPress={() => router.push(`/torneios/${item.torneio.id}` as any)}
+        activeOpacity={0.7}
       >
-        {item.torneio.foto ? (
+        {item.torneio.config?.foto ? (
           <Image
-            source={{ uri: normalizeImageUrl(item.torneio.foto)! }}
+            source={{ uri: normalizeImageUrl(item.torneio.config.foto, "fotos")! }}
             style={styles.torneioFoto}
           />
         ) : (
@@ -194,52 +257,70 @@ export default function MeusTorneiosScreen() {
           </View>
         )}
 
+        {/* Status Badge */}
+        <View
+          style={[
+            styles.statusBadge,
+            { backgroundColor: getStatusColor(item.status) },
+          ]}
+        >
+          <Ionicons
+            name={getStatusIcon(item.status) as any}
+            size={14}
+            color="#FFF"
+          />
+          <Text style={styles.statusBadgeText}>
+            {getStatusLabel(item.status)}
+          </Text>
+        </View>
+
         <View style={styles.inscricaoInfo}>
           <View style={styles.inscricaoHeader}>
-            <Text style={styles.torneioNome} numberOfLines={1}>
-              {item.torneio.nome}
-            </Text>
-            <View
-              style={[
-                styles.statusBadge,
-                { backgroundColor: getStatusColor(item.status) },
-              ]}
-            >
-              <Text style={styles.statusBadgeText}>
-                {getStatusLabel(item.status)}
+            <View style={{ flex: 1 }}>
+              <Text style={styles.torneioNome} numberOfLines={2}>
+                {item.torneio.nome}
+              </Text>
+              <Text style={styles.empresaNome} numberOfLines={1}>
+                {item.torneio.empresa?.nome}
               </Text>
             </View>
           </View>
 
-          <View style={styles.inscricaoMeta}>
-            <Ionicons name="business-outline" size={14} color="#666" />
-            <Text style={styles.inscricaoMetaText} numberOfLines={1}>
-              {item.torneio.empresa?.nome}
-            </Text>
+          {/* Informações principais */}
+          <View style={styles.metasContainer}>
+            <View style={styles.metaItem}>
+              <Ionicons name="location-outline" size={14} color="#666" />
+              <Text style={styles.metaText} numberOfLines={1}>
+                {item.torneio.local}
+              </Text>
+            </View>
+
+            <View style={styles.metaItem}>
+              <Ionicons name="calendar-outline" size={14} color="#666" />
+              <Text style={styles.metaText}>
+                {formatarData(item.torneio.data_inicio)} - {formatarData(item.torneio.data_fim)}
+              </Text>
+            </View>
           </View>
 
-          <View style={styles.inscricaoMeta}>
-            <Ionicons name="location-outline" size={14} color="#666" />
-            <Text style={styles.inscricaoMetaText} numberOfLines={1}>
-              {item.torneio.local}
-            </Text>
-          </View>
-
-          <View style={styles.inscricaoMeta}>
-            <Ionicons name="calendar-outline" size={14} color="#666" />
-            <Text style={styles.inscricaoMetaText}>
-              {formatarData(item.torneio.data_inicio)} a{" "}
-              {formatarData(item.torneio.data_fim)}
-            </Text>
-          </View>
-
+          {/* Footer com categoria e tipo */}
           <View style={styles.inscricaoFooter}>
-            <View style={styles.categoriaChip}>
-              <Text style={styles.categoriaChipText}>
-                {formatarCategoria(item.categoria)}
-              </Text>
+            <View style={styles.tagsContainer}>
+              <View style={styles.categoriaChip}>
+                <Text style={styles.categoriaChipText}>
+                  {formatarCategoria(item.categoria)}
+                </Text>
+              </View>
+              <View style={styles.tipoChip}>
+                <Text style={styles.tipoChipText}>
+                  {getTipoInscricaoLabel(item.tipo_inscricao)}
+                </Text>
+              </View>
             </View>
-            <Text style={styles.valorText}>R$ {item.valor_pago.toFixed(2)}</Text>
+            <View style={styles.precoContainer}>
+              <Text style={styles.precoLabel}>Pago:</Text>
+              <Text style={styles.precoValor}>R$ {item.valor_pago.toFixed(2)}</Text>
+            </View>
           </View>
         </View>
       </TouchableOpacity>
@@ -263,58 +344,81 @@ export default function MeusTorneiosScreen() {
       <AppHeader title="Meus Torneios" subtitle="Suas inscrições" showBack />
 
       <View style={styles.content}>
-        {/* Filtros */}
+        {/* Filtros de Status */}
         <View style={styles.filtrosContainer}>
-          <TouchableOpacity
-            style={[
-              styles.filtroChip,
-              filtro === "todos" && styles.filtroChipActive,
-            ]}
-            onPress={() => setFiltro("todos")}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filtrosContent}
           >
-            <Text
-              style={[
-                styles.filtroChipText,
-                filtro === "todos" && styles.filtroChipTextActive,
-              ]}
-            >
-              Todos
-            </Text>
-          </TouchableOpacity>
+            {[
+              { id: "todos" as FiltroStatus, label: "Todos", icon: "list-outline" },
+              { id: "aprovado" as FiltroStatus, label: "Aprovados", icon: "checkmark-circle-outline" },
+              { id: "pendente" as FiltroStatus, label: "Pendentes", icon: "time-outline" },
+              { id: "recusado" as FiltroStatus, label: "Recusados", icon: "close-circle-outline" },
+            ].map((filtro) => (
+              <TouchableOpacity
+                key={filtro.id}
+                style={[
+                  styles.filtroChip,
+                  filtroStatus === filtro.id && styles.filtroChipActive,
+                ]}
+                onPress={() => setFiltroStatus(filtro.id)}
+              >
+                <Ionicons
+                  name={filtro.icon as any}
+                  size={14}
+                  color={filtroStatus === filtro.id ? "#7D3CFF" : "#999"}
+                />
+                <Text
+                  style={[
+                    styles.filtroChipText,
+                    filtroStatus === filtro.id && styles.filtroChipTextActive,
+                  ]}
+                >
+                  {filtro.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        </View>
 
-          <TouchableOpacity
-            style={[
-              styles.filtroChip,
-              filtro === "pendente" && styles.filtroChipActive,
-            ]}
-            onPress={() => setFiltro("pendente")}
+        {/* Filtros de Tempo */}
+        <View style={styles.tempoFiltrosContainer}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.tempoFiltrosContent}
           >
-            <Text
-              style={[
-                styles.filtroChipText,
-                filtro === "pendente" && styles.filtroChipTextActive,
-              ]}
-            >
-              Pendentes
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[
-              styles.filtroChip,
-              filtro === "aprovado" && styles.filtroChipActive,
-            ]}
-            onPress={() => setFiltro("aprovado")}
-          >
-            <Text
-              style={[
-                styles.filtroChipText,
-                filtro === "aprovado" && styles.filtroChipTextActive,
-              ]}
-            >
-              Aprovados
-            </Text>
-          </TouchableOpacity>
+            {[
+              { id: "proximos" as FiltroTempo, label: "Próximos", icon: "arrow-forward-outline" },
+              { id: "em_andamento" as FiltroTempo, label: "Em Andamento", icon: "play-circle-outline" },
+              { id: "finalizados" as FiltroTempo, label: "Finalizados", icon: "checkmark-done-outline" },
+            ].map((filtro) => (
+              <TouchableOpacity
+                key={filtro.id}
+                style={[
+                  styles.tempoFiltroChip,
+                  filtroTempo === filtro.id && styles.tempoFiltroChipActive,
+                ]}
+                onPress={() => setFiltroTempo(filtro.id)}
+              >
+                <Ionicons
+                  name={filtro.icon as any}
+                  size={14}
+                  color={filtroTempo === filtro.id ? "#7D3CFF" : "#999"}
+                />
+                <Text
+                  style={[
+                    styles.tempoFiltroChipText,
+                    filtroTempo === filtro.id && styles.tempoFiltroChipTextActive,
+                  ]}
+                >
+                  {filtro.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
         </View>
 
         {/* Lista de Inscrições */}
@@ -329,6 +433,7 @@ export default function MeusTorneiosScreen() {
               style={styles.buscarButton}
               onPress={() => router.push("/torneios")}
             >
+              <Ionicons name="search" size={18} color="#FFF" />
               <Text style={styles.buscarButtonText}>Buscar Torneios</Text>
             </TouchableOpacity>
           </View>
@@ -339,7 +444,11 @@ export default function MeusTorneiosScreen() {
             keyExtractor={(item) => item.id}
             contentContainerStyle={styles.listContent}
             refreshControl={
-              <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+              <RefreshControl 
+                refreshing={refreshing} 
+                onRefresh={onRefresh}
+                tintColor="#7D3CFF"
+              />
             }
           />
         )}
@@ -368,15 +477,19 @@ const styles = StyleSheet.create({
     color: "#666",
   },
   filtrosContainer: {
-    flexDirection: "row",
-    paddingHorizontal: 20,
-    paddingVertical: 16,
-    gap: 8,
+    paddingVertical: 12,
     borderBottomWidth: 1,
     borderBottomColor: "#E0E0E0",
   },
+  filtrosContent: {
+    paddingHorizontal: 20,
+    gap: 8,
+  },
   filtroChip: {
-    paddingHorizontal: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 20,
     backgroundColor: "#F8F9FA",
@@ -388,11 +501,44 @@ const styles = StyleSheet.create({
     borderColor: "#7D3CFF",
   },
   filtroChipText: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: "600",
     color: "#666",
   },
   filtroChipTextActive: {
+    color: "#7D3CFF",
+  },
+  tempoFiltrosContainer: {
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: "#E0E0E0",
+    backgroundColor: "#F8F9FA",
+  },
+  tempoFiltrosContent: {
+    paddingHorizontal: 20,
+    gap: 8,
+  },
+  tempoFiltroChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 20,
+    backgroundColor: "#FFF",
+    borderWidth: 1,
+    borderColor: "#E0E0E0",
+  },
+  tempoFiltroChipActive: {
+    backgroundColor: "#F5F0FF",
+    borderColor: "#7D3CFF",
+  },
+  tempoFiltroChipText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: "#666",
+  },
+  tempoFiltroChipTextActive: {
     color: "#7D3CFF",
   },
   listContent: {
@@ -405,15 +551,41 @@ const styles = StyleSheet.create({
     overflow: "hidden",
     borderWidth: 1,
     borderColor: "#E0E0E0",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 3,
   },
   torneioFoto: {
     width: "100%",
-    height: 120,
+    height: 140,
     backgroundColor: "#F8F9FA",
   },
   torneioFotoPlaceholder: {
     justifyContent: "center",
     alignItems: "center",
+  },
+  statusBadge: {
+    position: "absolute",
+    top: 12,
+    right: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 6,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  statusBadgeText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#FFF",
   },
   inscricaoInfo: {
     padding: 16,
@@ -421,35 +593,32 @@ const styles = StyleSheet.create({
   },
   inscricaoHeader: {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-start",
     justifyContent: "space-between",
     gap: 8,
   },
   torneioNome: {
-    flex: 1,
     fontSize: 16,
     fontWeight: "700",
     color: "#333",
   },
-  statusBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
+  empresaNome: {
+    fontSize: 12,
+    color: "#999",
+    marginTop: 4,
   },
-  statusBadgeText: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: "#FFF",
+  metasContainer: {
+    gap: 6,
   },
-  inscricaoMeta: {
+  metaItem: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
   },
-  inscricaoMetaText: {
-    flex: 1,
+  metaText: {
     fontSize: 13,
     color: "#666",
+    flex: 1,
   },
   inscricaoFooter: {
     flexDirection: "row",
@@ -460,18 +629,45 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: "#E0E0E0",
   },
+  tagsContainer: {
+    flexDirection: "row",
+    gap: 6,
+    flex: 1,
+  },
   categoriaChip: {
     backgroundColor: "#F5F0FF",
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 12,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: "#7D3CFF",
   },
   categoriaChipText: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: "600",
     color: "#7D3CFF",
   },
-  valorText: {
+  tipoChip: {
+    backgroundColor: "#E3F2FD",
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: "#007AFF",
+  },
+  tipoChipText: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: "#007AFF",
+  },
+  precoContainer: {
+    alignItems: "flex-end",
+  },
+  precoLabel: {
+    fontSize: 11,
+    color: "#999",
+  },
+  precoValor: {
     fontSize: 14,
     fontWeight: "700",
     color: "#7D3CFF",
@@ -495,14 +691,17 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   buscarButton: {
-    marginTop: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
     backgroundColor: "#7D3CFF",
     paddingHorizontal: 24,
     paddingVertical: 12,
-    borderRadius: 12,
+    borderRadius: 8,
+    marginTop: 8,
   },
   buscarButtonText: {
-    fontSize: 16,
+    fontSize: 14,
     fontWeight: "600",
     color: "#FFF",
   },

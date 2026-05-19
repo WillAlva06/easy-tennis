@@ -140,11 +140,14 @@ export default function AcademiasScreen() {
       // Buscar contagem de quadras para cada academia
       const academiasComQuadras = await Promise.all(
         (profiles || []).map(async (profile: any) => {
-          // Calcular total de quadras do perfil (não da tabela quadras)
-          const totalQuadras =
-            (profile.quadras_saibro || 0) +
-            (profile.quadras_rapida || 0) +
-            (profile.quadras_grama || 0);
+          // Buscar quadras ativas da academia
+          const { data: quadrasData, error: quadrasError } = await supabase
+            .from("quadras")
+            .select("id")
+            .eq("academia_id", profile.id)
+            .eq("ativa", true);
+
+          const totalQuadras = quadrasError ? 0 : (quadrasData?.length || 0);
 
           const academia = {
             id: profile.id,
@@ -255,13 +258,6 @@ export default function AcademiasScreen() {
     setRefreshing(false);
   }
 
-  function openWhatsApp(whatsapp: string | null) {
-    if (!whatsapp) return;
-    const cleaned = whatsapp.replace(/\D/g, "");
-    const url = `https://wa.me/55${cleaned}`;
-    Linking.openURL(url);
-  }
-
   function renderAcademiaCard({ item }: { item: Academia }) {
     return (
       <View style={styles.card}>
@@ -287,7 +283,7 @@ export default function AcademiasScreen() {
             {/* Badge Premium */}
             {item.plan_type === 'premium' && (
               <View style={styles.premiumBadgeCard}>
-                <Ionicons name="star" size={12} color="#FFD700" />
+                <Ionicons name="tennisball" size={12} color="#fff" />
                 <Text style={styles.premiumBadgeCardText}>PREMIUM</Text>
               </View>
             )}
@@ -331,37 +327,48 @@ export default function AcademiasScreen() {
               </View>
             </View>
 
-            {/* Botões de ação */}
-            <View style={styles.actionButtons}>
-              {/* Botão Ver Rota */}
-              {item.latitude && item.longitude && (
-                <TouchableOpacity
-                  style={[styles.actionButton, styles.routeButton]}
-                  onPress={(e) => {
-                    e.stopPropagation();
-                    const url = `https://www.google.com/maps/dir/?api=1&destination=${item.latitude},${item.longitude}`;
-                    Linking.openURL(url);
-                  }}
+            {/* Botões de ação - Condicional */}
+            {item.total_quadras > 0 ? (
+              <View style={styles.actionButtonsRow}>
+                {/* Botão Ver Mais */}
+                <TouchableOpacity 
+                  style={[styles.actionButton, styles.verMaisButton]}
+                  activeOpacity={0.7}
+                  onPress={() => router.push({
+                    pathname: '/academias/[id]',
+                    params: { id: item.id }
+                  } as any)}
                 >
-                  <Ionicons name="map" size={18} color="#6D4AFF" />
-                  <Text style={styles.actionButtonText}>Ver rota</Text>
+                  <Text style={styles.verMaisText}>Ver mais</Text>
+                  <Ionicons name="chevron-forward" size={18} color="#6D4AFF" />
                 </TouchableOpacity>
-              )}
-              
-              {/* Botão WhatsApp */}
-              {item.whatsapp && (
-                <TouchableOpacity
-                  style={[styles.actionButton, styles.whatsappButton]}
-                  onPress={(e) => {
-                    e.stopPropagation();
-                    openWhatsApp(item.whatsapp);
-                  }}
+
+                {/* Botão Reservar Quadra */}
+                <TouchableOpacity 
+                  style={styles.reservarButtonFull}
+                  activeOpacity={0.7}
+                  onPress={() => router.push({
+                    pathname: '/academias/[id]/reservar',
+                    params: { id: item.id }
+                  } as any)}
                 >
-                  <Ionicons name="logo-whatsapp" size={18} color="#25D366" />
-                  <Text style={styles.actionButtonText}>Falar com a academia</Text>
+                  <Text style={styles.reservarText}>Reservar quadra</Text>
+                  <Ionicons name="calendar" size={18} color="#FFF" />
                 </TouchableOpacity>
-              )}
-            </View>
+              </View>
+            ) : (
+              <TouchableOpacity 
+                style={styles.verMaisButtonFull}
+                activeOpacity={0.7}
+                onPress={() => router.push({
+                  pathname: '/academias/[id]',
+                  params: { id: item.id }
+                } as any)}
+              >
+                <Text style={styles.verMaisText}>Ver mais</Text>
+                <Ionicons name="chevron-forward" size={18} color="#6D4AFF" />
+              </TouchableOpacity>
+            )}
           </View>
         </TouchableOpacity>
       </View>
@@ -684,9 +691,9 @@ const styles = StyleSheet.create({
     elevation: 5,
   },
   premiumBadgeCardText: {
-    color: "#FFD700",
+    color: "#fff",
     fontSize: 11,
-    fontWeight: "bold",
+    fontWeight: "600",
     letterSpacing: 0.5,
   },
   image: {
@@ -758,6 +765,54 @@ const styles = StyleSheet.create({
   actionButtonText: {
     fontSize: 11,
     fontWeight: "600",
+  },
+  actionButtonsRow: {
+    flexDirection: "row",
+    gap: 8,
+    marginTop: 8,
+  },
+  verMaisButton: {
+    backgroundColor: "#F5F3FF",
+    borderColor: "#C4B5FD",
+  },
+  verMaisButtonFull: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    backgroundColor: "#F5F3FF",
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#C4B5FD",
+    marginTop: 8,
+  },
+  verMaisText: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: "#6D4AFF",
+  },
+  reservarButton: {
+    backgroundColor: "#6D4AFF",
+    borderColor: "#6D4AFF",
+  },
+  reservarButtonFull: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    backgroundColor: "#6D4AFF",
+    borderRadius: 10,
+    borderWidth: 0,
+  },
+  reservarText: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: "#FFF",
   },
   emptyContainer: {
     flex: 1,

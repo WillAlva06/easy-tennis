@@ -17,7 +17,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { supabase } from "@/lib/supabase";
 import { useRouter } from "expo-router";
 import AppHeader from "@/components/AppHeader";
-import DateTimePicker from "@react-native-community/datetimepicker";
+import DatePickerModal from "@/components/DatePickerModal";
 
 interface Clinica {
   id: string;
@@ -59,8 +59,7 @@ export default function MinhasClinicasScreen() {
   const [titulo, setTitulo] = useState("");
   const [descricao, setDescricao] = useState("");
   const [dataHora, setDataHora] = useState(new Date());
-  const [showDatePicker, setShowDatePicker] = useState(false);
-  const [showTimePicker, setShowTimePicker] = useState(false);
+  const [showDatePickerModal, setShowDatePickerModal] = useState(false);
   const [duracaoMinutos, setDuracaoMinutos] = useState("60");
   const [localizacao, setLocalizacao] = useState("");
   const [nivelMinimo, setNivelMinimo] = useState("Iniciante");
@@ -325,17 +324,17 @@ export default function MinhasClinicasScreen() {
           <View style={styles.modalHeader}>
             <Text style={styles.modalTitle}>Nova Clínica</Text>
             <TouchableOpacity onPress={() => setModalVisible(false)}>
-              <Ionicons name="close" size={28} color="#1F2937" />
+              <Ionicons name="close" size={24} color="#000" />
             </TouchableOpacity>
           </View>
 
           <ScrollView style={styles.modalContent} showsVerticalScrollIndicator={false}>
             {/* Título */}
             <View style={styles.formGroup}>
-              <Text style={styles.label}>Título da Clínica *</Text>
+              <Text style={styles.label}>Título *</Text>
               <TextInput
                 style={styles.input}
-                placeholder="Ex: Clínica de Forehand"
+                placeholder="Ex: Clínica de Saque"
                 value={titulo}
                 onChangeText={setTitulo}
               />
@@ -343,10 +342,10 @@ export default function MinhasClinicasScreen() {
 
             {/* Descrição */}
             <View style={styles.formGroup}>
-              <Text style={styles.label}>Descrição (opcional)</Text>
+              <Text style={styles.label}>Descrição</Text>
               <TextInput
                 style={[styles.input, styles.textArea]}
-                placeholder="Descreva os objetivos e conteúdo da clínica"
+                placeholder="Descreva a clínica..."
                 value={descricao}
                 onChangeText={setDescricao}
                 multiline
@@ -356,53 +355,35 @@ export default function MinhasClinicasScreen() {
 
             {/* Data e Hora */}
             <View style={styles.formGroup}>
-              <Text style={styles.label}>Data *</Text>
+              <Text style={styles.label}>Data e Hora *</Text>
               <TouchableOpacity
                 style={styles.dateButton}
-                onPress={() => setShowDatePicker(true)}
+                onPress={() => setShowDatePickerModal(true)}
               >
                 <Text style={styles.dateButtonText}>
-                  {dataHora.toLocaleDateString("pt-BR")}
+                  {dataHora.toLocaleString("pt-BR", {
+                    day: "2-digit",
+                    month: "2-digit",
+                    year: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
                 </Text>
                 <Ionicons name="calendar-outline" size={20} color="#6B7280" />
               </TouchableOpacity>
-              {showDatePicker && (
-                <DateTimePicker
-                  value={dataHora}
-                  mode="date"
-                  display="default"
-                  onChange={(event, date) => {
-                    setShowDatePicker(false);
-                    if (date) setDataHora(date);
-                  }}
-                />
-              )}
             </View>
 
-            {/* Horário */}
-            <View style={styles.formGroup}>
-              <Text style={styles.label}>Horário *</Text>
-              <TouchableOpacity
-                style={styles.dateButton}
-                onPress={() => setShowTimePicker(true)}
-              >
-                <Text style={styles.dateButtonText}>
-                  {dataHora.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
-                </Text>
-                <Ionicons name="time-outline" size={20} color="#6B7280" />
-              </TouchableOpacity>
-              {showTimePicker && (
-                <DateTimePicker
-                  value={dataHora}
-                  mode="time"
-                  display="default"
-                  onChange={(event, date) => {
-                    setShowTimePicker(false);
-                    if (date) setDataHora(date);
-                  }}
-                />
-              )}
-            </View>
+            {/* Modal de Data e Hora */}
+            <DatePickerModal
+              visible={showDatePickerModal}
+              onClose={() => setShowDatePickerModal(false)}
+              onConfirm={(date) => {
+                setDataHora(date);
+                setShowDatePickerModal(false);
+              }}
+              initialDate={dataHora}
+              showTime={true}
+            />
 
             {/* Duração */}
             <View style={styles.formGroup}>
@@ -512,7 +493,10 @@ export default function MinhasClinicasScreen() {
               {submitting ? (
                 <ActivityIndicator color="#FFF" />
               ) : (
-                <Text style={styles.submitButtonText}>Criar Clínica</Text>
+                <>
+                  <Ionicons name="add-circle" size={20} color="#FFF" />
+                  <Text style={styles.submitButtonText}>Criar Clínica</Text>
+                </>
               )}
             </TouchableOpacity>
           </ScrollView>
@@ -524,7 +508,7 @@ export default function MinhasClinicasScreen() {
   if (loading) {
     return (
       <View style={styles.container}>
-        <AppHeader title="Minhas Clínicas" subtitle="Gerencie suas clínicas" showBack />
+        <AppHeader title="Minhas Clínicas" />
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color="#6D4AFF" />
         </View>
@@ -534,7 +518,7 @@ export default function MinhasClinicasScreen() {
 
   return (
     <View style={styles.container}>
-      <AppHeader title="Minhas Clínicas" subtitle="Gerencie suas clínicas" showBack />
+      <AppHeader title="Minhas Clínicas" />
 
       {/* Filtros */}
       <View style={styles.filterContainer}>
@@ -542,26 +526,15 @@ export default function MinhasClinicasScreen() {
           style={[styles.filterButton, filtro === "abertas" && styles.filterButtonActive]}
           onPress={() => setFiltro("abertas")}
         >
-          <Text
-            style={[
-              styles.filterButtonText,
-              filtro === "abertas" && styles.filterButtonTextActive,
-            ]}
-          >
+          <Text style={[styles.filterText, filtro === "abertas" && styles.filterTextActive]}>
             Abertas
           </Text>
         </TouchableOpacity>
-
         <TouchableOpacity
           style={[styles.filterButton, filtro === "todas" && styles.filterButtonActive]}
           onPress={() => setFiltro("todas")}
         >
-          <Text
-            style={[
-              styles.filterButtonText,
-              filtro === "todas" && styles.filterButtonTextActive,
-            ]}
-          >
+          <Text style={[styles.filterText, filtro === "todas" && styles.filterTextActive]}>
             Todas
           </Text>
         </TouchableOpacity>
@@ -570,11 +543,9 @@ export default function MinhasClinicasScreen() {
       {/* Lista de Clínicas */}
       {filteredClinicas.length === 0 ? (
         <View style={styles.emptyContainer}>
-          <Ionicons name="calendar-outline" size={64} color="#D1D5DB" />
+          <Ionicons name="medical-outline" size={64} color="#D1D5DB" />
           <Text style={styles.emptyText}>
-            {filtro === "abertas"
-              ? "Você não tem clínicas abertas"
-              : "Você ainda não criou nenhuma clínica"}
+            {filtro === "abertas" ? "Nenhuma clínica aberta" : "Nenhuma clínica criada"}
           </Text>
         </View>
       ) : (
@@ -591,12 +562,11 @@ export default function MinhasClinicasScreen() {
       <TouchableOpacity
         style={styles.fab}
         onPress={() => setModalVisible(true)}
-        activeOpacity={0.8}
       >
         <Ionicons name="add" size={28} color="#FFF" />
       </TouchableOpacity>
 
-      {/* Modal de Criar Clínica */}
+      {/* Modal Criar Clínica */}
       {renderModalCriarClinica()}
     </View>
   );
@@ -614,59 +584,54 @@ const styles = StyleSheet.create({
   },
   filterContainer: {
     flexDirection: "row",
-    gap: 12,
-    paddingHorizontal: 20,
-    paddingVertical: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    gap: 8,
   },
   filterButton: {
-    flex: 1,
-    paddingVertical: 10,
-    paddingHorizontal: 20,
-    borderRadius: 12,
-    backgroundColor: "#FFF",
-    borderWidth: 1,
-    borderColor: "#E5E7EB",
-    alignItems: "center",
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 20,
+    backgroundColor: "#E5E7EB",
   },
   filterButtonActive: {
     backgroundColor: "#6D4AFF",
-    borderColor: "#6D4AFF",
   },
-  filterButtonText: {
+  filterText: {
     fontSize: 14,
-    fontWeight: "600",
+    fontWeight: "500",
     color: "#6B7280",
   },
-  filterButtonTextActive: {
+  filterTextActive: {
     color: "#FFF",
   },
   listContent: {
-    padding: 20,
-    paddingBottom: 100,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    gap: 12,
   },
   card: {
     backgroundColor: "#FFF",
-    borderRadius: 16,
-    padding: 20,
-    marginBottom: 16,
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 8,
     shadowColor: "#000",
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.1,
-    shadowRadius: 8,
+    shadowRadius: 4,
     elevation: 3,
   },
   cardHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
-    alignItems: "flex-start",
+    alignItems: "center",
     marginBottom: 12,
   },
   cardTitle: {
-    flex: 1,
-    fontSize: 18,
-    fontWeight: "700",
+    fontSize: 16,
+    fontWeight: "600",
     color: "#1F2937",
-    marginRight: 12,
+    flex: 1,
   },
   statusBadge: {
     paddingHorizontal: 12,
@@ -680,14 +645,13 @@ const styles = StyleSheet.create({
   descricao: {
     fontSize: 14,
     color: "#6B7280",
-    lineHeight: 20,
     marginBottom: 12,
   },
   infoRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
     marginBottom: 8,
+    gap: 8,
   },
   infoText: {
     fontSize: 14,
@@ -695,29 +659,26 @@ const styles = StyleSheet.create({
   },
   actions: {
     flexDirection: "row",
-    gap: 12,
-    marginTop: 16,
-    paddingTop: 16,
-    borderTopWidth: 1,
-    borderTopColor: "#F3F4F6",
+    gap: 8,
+    marginTop: 12,
   },
   actionButton: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 6,
     paddingVertical: 10,
     borderRadius: 8,
     backgroundColor: "#F3F4F6",
-  },
-  actionButtonText: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#6D4AFF",
+    gap: 6,
   },
   cancelButton: {
     backgroundColor: "#FEE2E2",
+  },
+  actionButtonText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#6D4AFF",
   },
   cancelButtonText: {
     color: "#DC2626",
@@ -726,91 +687,89 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
-    paddingHorizontal: 40,
   },
   emptyText: {
     fontSize: 16,
     color: "#9CA3AF",
-    textAlign: "center",
-    marginTop: 16,
+    marginTop: 12,
   },
   fab: {
     position: "absolute",
-    right: 20,
-    bottom: 20,
-    width: 60,
-    height: 60,
-    borderRadius: 30,
+    bottom: 24,
+    right: 24,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
     backgroundColor: "#6D4AFF",
     justifyContent: "center",
     alignItems: "center",
-    shadowColor: "#6D4AFF",
+    shadowColor: "#000",
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
     shadowRadius: 8,
     elevation: 8,
   },
-  // Modal styles
   modalContainer: {
     flex: 1,
-    backgroundColor: "#FFF",
+    backgroundColor: "#F9FAFB",
   },
   modalHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    paddingHorizontal: 20,
-    paddingTop: 60,
-    paddingBottom: 20,
+    paddingHorizontal: 16,
+    paddingVertical: 16,
     borderBottomWidth: 1,
-    borderBottomColor: "#F3F4F6",
+    borderBottomColor: "#E5E7EB",
   },
   modalTitle: {
-    fontSize: 24,
-    fontWeight: "700",
+    fontSize: 18,
+    fontWeight: "600",
     color: "#1F2937",
   },
   modalContent: {
     flex: 1,
-    padding: 20,
+    paddingHorizontal: 16,
+    paddingVertical: 16,
   },
   formGroup: {
-    marginBottom: 24,
+    marginBottom: 16,
   },
   label: {
     fontSize: 14,
     fontWeight: "600",
-    color: "#374151",
+    color: "#1F2937",
     marginBottom: 8,
   },
   input: {
     borderWidth: 1,
     borderColor: "#E5E7EB",
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    fontSize: 16,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
     color: "#1F2937",
     backgroundColor: "#FFF",
   },
   textArea: {
-    height: 100,
     textAlignVertical: "top",
+    paddingTop: 10,
   },
   dateButton: {
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    borderWidth: 1,
-    borderColor: "#E5E7EB",
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
     backgroundColor: "#FFF",
   },
   dateButtonText: {
-    fontSize: 16,
+    fontSize: 14,
     color: "#1F2937",
+    fontWeight: "500",
   },
   chipContainer: {
     flexDirection: "row",
@@ -818,19 +777,19 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   chip: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 20,
-    backgroundColor: "#F3F4F6",
+    backgroundColor: "#E5E7EB",
     borderWidth: 1,
-    borderColor: "#E5E7EB",
+    borderColor: "#D1D5DB",
   },
   chipSelected: {
     backgroundColor: "#6D4AFF",
     borderColor: "#6D4AFF",
   },
   chipText: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: "500",
     color: "#6B7280",
   },
@@ -838,19 +797,21 @@ const styles = StyleSheet.create({
     color: "#FFF",
   },
   submitButton: {
-    backgroundColor: "#6D4AFF",
-    paddingVertical: 16,
-    borderRadius: 12,
+    flexDirection: "row",
     alignItems: "center",
-    marginTop: 8,
-    marginBottom: 40,
+    justifyContent: "center",
+    paddingVertical: 14,
+    borderRadius: 8,
+    backgroundColor: "#6D4AFF",
+    marginBottom: 24,
+    gap: 8,
   },
   submitButtonDisabled: {
     opacity: 0.6,
   },
   submitButtonText: {
     fontSize: 16,
-    fontWeight: "700",
+    fontWeight: "600",
     color: "#FFF",
   },
 });

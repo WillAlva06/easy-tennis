@@ -1,9 +1,7 @@
-// app/empresa/loja/dashboard.tsx - PREMIUM GLASS STYLE
+// app/empresa/loja/dashboard.tsx
 import { Ionicons } from "@expo/vector-icons";
-import { LinearGradient } from "expo-linear-gradient";
-import { useRouter } from "expo-router";
-import { useEffect, useState } from "react";
-import UpgradeModal from "@/components/UpgradeModalUniversal";
+import { useRouter, useFocusEffect } from "expo-router";
+import { useEffect, useState, useCallback } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -13,141 +11,149 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import AppHeader from "../../../components/AppHeader";
+import UpgradeModalLoja from "../../../components/UpgradeModalLoja";
 import { supabase } from "../../../lib/supabase";
-import { useTrial } from "../../../hooks/useTrial";
+import { useAuth } from "../../../context/AuthContext";
+
+interface Stats {
+  visualizacoes: number;
+  qrCodesLidos: number;
+  clientesMes: number;
+  promocoesAtivas: number;
+}
+
+interface AssinaturaInfo {
+  plano: string;
+  dataInicio: string | null;
+  dataExpiracao: string | null;
+  promocoesUsadas: number;
+  promocoesLimite: number;
+}
+
+const PLANO_BENEFICIOS = {
+  free: [
+    { icone: "megaphone-outline", texto: "3 promoções por mês", incluso: true },
+    { icone: "storefront-outline", texto: "2 produtos em destaque", incluso: true },
+    { icone: "star-outline", texto: "Destaque na lista de lojas", incluso: false },
+  ],
+  premium: [
+    { icone: "megaphone", texto: "15 promoções por mês", incluso: true },
+    { icone: "storefront", texto: "10 produtos em destaque", incluso: true },
+    { icone: "star", texto: "Destaque na lista de lojas", incluso: true },
+  ],
+};
 
 export default function LojaDashboardScreen() {
+  const { user } = useAuth();
   const router = useRouter();
-  const [profile, setProfile] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const [storeName, setStoreName] = useState("Loja");
-  const [stats, setStats] = useState({
-    promocoesAtivas: 0,
-    promocoesEnviadas: 0,
-    qrCodesUsados: 0,
-    clientesAtendidos: 0,
-    avaliacaoMedia: 0,
+  const [showUpgradeModal, setShowUpgradeModal] = useState(false);
+  const [stats, setStats] = useState<Stats>({
     visualizacoes: 0,
+    qrCodesLidos: 0,
+    clientesMes: 0,
+    promocoesAtivas: 0,
+  });
+  const [assinatura, setAssinatura] = useState<AssinaturaInfo>({
+    plano: "free",
+    dataInicio: null,
+    dataExpiracao: null,
+    promocoesUsadas: 0,
+    promocoesLimite: 3,
   });
 
-  const [planType, setPlanType] = useState<'free' | 'basico' | 'premium' | null>(null);
-  const [userId, setUserId] = useState<string | undefined>(undefined);
-  const { trialStatus, loading: trialLoading } = useTrial(userId);
+  useFocusEffect(
+    useCallback(() => {
+      loadData();
+    }, [])
+  );
 
   useEffect(() => {
-    initUser();
+    loadData();
+    const interval = setInterval(loadData, 30000);
+    return () => clearInterval(interval);
   }, []);
-
-  async function initUser() {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (user) {
-      setUserId(user.id);
-      loadData();
-    }
-  }
 
   async function loadData() {
     try {
       const {
-        data: { user },
+        data: { user: authUser },
       } = await supabase.auth.getUser();
 
-      if (!user) {
+      if (!authUser) {
         router.replace("/empresa/login");
         return;
       }
 
-      const { data: profileData, error: profileError } = await supabase
+      const { data: profileData } = await supabase
         .from("profiles")
-        .select("*")
-        .eq("id", user.id)
-        .maybeSingle();
+        .select("name, plan_type, created_at")
+        .eq("id", authUser.id)
+        .single();
 
-      if (profileError) {
-        Alert.alert("Erro", "Não foi possível carregar seu perfil. Faça login novamente.");
-        await supabase.auth.signOut();
-        router.replace("/empresa/login");
-        return;
+      if (profileData) {
+        setStoreName(profileData.name || "Loja");
+
+        // Calcular data de expiração (1 ano após criação para Premium)
+        const dataInicio = profileData.created_at;
+        let dataExpiracao = null;
+        if (profileData.plan_type === "premium" && dataInicio) {
+          const expDate = new Date(dataInicio);
+          expDate.setFullYear(expDate.getFullYear() + 1);
+          dataExpiracao = expDate.toISOString();
+        }
+
+        // Carregar estatísticas reais
+        const hoje = new Date();
+        const inicioDoMes = new Date(hoje.getFullYear(), hoje.getMonth(), 1).toISOString();
+        
+        const [visualizacoes, qrCodesLidos, clientesMes, promocoesAtivas] = await Promise.all([
+          supabase
+            .from("perfil_visualizacoes")
+            .select("id", { count: "exact" })
+            .eq("perfil_id", authUser.id),
+          supabase
+            .from("qr_validacoes")
+            .select("id", { count: "exact" })
+            .eq("loja_id", authUser.id),
+          supabase
+            .from("qr_validacoes")
+            .select("id", { count: "exact" })
+            .eq("loja_id", authUser.id)
+            .gte("validated_at", inicioDoMes),
+          supabase
+            .from("promocoes")
+            .select("id", { count: "exact" })
+            .eq("loja_id", authUser.id)
+            .eq("ativa", true),
+        ]);
+
+        setStats({
+          visualizacoes: visualizacoes.count || 0,
+          qrCodesLidos: qrCodesLidos.count || 0,
+          clientesMes: clientesMes.count || 0,
+          promocoesAtivas: promocoesAtivas.count || 0,
+        });
+
+        setAssinatura({
+          plano: profileData.plan_type || "free",
+          dataInicio,
+          dataExpiracao,
+          promocoesUsadas: promocoesAtivas.count || 0,
+          promocoesLimite: profileData.plan_type === "premium" ? 15 : 3,
+        });
       }
-
-      if (!profileData) {
-        Alert.alert("Erro", "Perfil não encontrado. Faça login novamente.");
-        await supabase.auth.signOut();
-        router.replace("/empresa/login");
-        return;
-      }
-
-      setProfile(profileData);
-      setUserId(user.id);
-      setStoreName(profileData.name || "Loja");
-      setPlanType(profileData.plan_type || null);
-
-      // Carregar estatísticas reais
-      const { data: promocoes } = await supabase
-        .from("promocoes")
-        .select("*")
-        .eq("empresa_id", user.id)
-        .eq("ativa", true);
-
-      const inicioMes = new Date();
-      inicioMes.setDate(1);
-      inicioMes.setHours(0, 0, 0, 0);
-
-      const { data: promocoesMes } = await supabase
-        .from("promocoes")
-        .select("*")
-        .eq("empresa_id", user.id)
-        .gte("created_at", inicioMes.toISOString());
-
-      // Buscar QR Codes validados
-      const { data: qrValidations } = await supabase
-        .from("qr_validations")
-        .select("*")
-        .eq("empresa_id", user.id);
-
-      // Buscar QR Codes validados este mês
-      const { data: qrValidationsMes } = await supabase
-        .from("qr_validations")
-        .select("*")
-        .eq("empresa_id", user.id)
-        .gte("validated_at", inicioMes.toISOString());
-
-      // Buscar avaliações
-      const { data: avaliacoes } = await supabase
-        .from("avaliacoes_lojas")
-        .select("nota")
-        .eq("loja_id", user.id);
-
-      // Calcular média de avaliações
-      let avaliacaoMedia = 0;
-      if (avaliacoes && avaliacoes.length > 0) {
-        const soma = avaliacoes.reduce((acc, av) => acc + av.nota, 0);
-        avaliacaoMedia = soma / avaliacoes.length;
-      }
-
-      // Buscar visualizações do perfil (se existir tabela)
-      const { data: visualizacoesData } = await supabase
-        .from("perfil_visualizacoes")
-        .select("*")
-        .eq("loja_id", user.id);
-
-      setStats({
-        promocoesAtivas: promocoes?.length || 0,
-        promocoesEnviadas: promocoesMes?.length || 0,
-        qrCodesUsados: qrValidations?.length || 0,
-        clientesAtendidos: qrValidationsMes?.length || 0,
-        avaliacaoMedia: avaliacaoMedia,
-        visualizacoes: visualizacoesData?.length || 0,
-      });
-    } catch (err) {
+    } catch (error) {
+      console.error("Erro ao carregar dados:", error);
     } finally {
       setLoading(false);
     }
   }
 
   async function handleLogout() {
-    Alert.alert("Sair", "Tem certeza que deseja sair?", [
+    Alert.alert("Sair", "Deseja realmente sair da sua conta?", [
       { text: "Cancelar", style: "cancel" },
       {
         text: "Sair",
@@ -160,464 +166,226 @@ export default function LojaDashboardScreen() {
     ]);
   }
 
-  function handleUpgrade(plan: 'basico' | 'premium') {
-    setShowUpgradeModal(false);
-    Alert.alert(
-      "Upgrade",
-      `Você escolheu o plano ${plan === 'basico' ? 'Básico' : 'Premium'}!\n\nEm breve você será redirecionado para o pagamento.`,
-      [{ text: "OK" }]
-    );
-  }
+  function handleMenuPress(item: any) {
+    const isPremium = assinatura.plano === "premium";
+    const isLocked = item.premiumOnly && !isPremium;
 
-  function handleActionPress(action: string, requiresPremium: boolean = false, requiresBasico: boolean = false) {
-    if (requiresPremium && planType !== 'premium') {
+    if (isLocked) {
       setShowUpgradeModal(true);
       return;
     }
 
-    if (requiresBasico && planType === 'free') {
-      setShowUpgradeModal(true);
-      return;
-    }
-
-    // Verificar limite de promoções
-    if (action === 'promocao') {
-      if (planType === 'basico' && stats.promocoesEnviadas >= 2) {
-        Alert.alert(
-          "Limite Atingido",
-          "Você atingiu o limite de 2 promoções por mês do plano Básico.\n\nFaça upgrade para Premium e envie até 20 promoções por mês!",
-          [
-            { text: "Cancelar", style: "cancel" },
-            { text: "Fazer Upgrade", onPress: () => setShowUpgradeModal(true) },
-          ]
-        );
-        return;
-      }
-      
-      if (planType === 'premium' && stats.promocoesEnviadas >= 20) {
-        Alert.alert(
-          "Limite Atingido",
-          "Você atingiu o limite de 20 promoções por mês do plano Premium.\n\nCompre pacotes extras para enviar mais promoções!",
-          [
-            { text: "Cancelar", style: "cancel" },
-            { text: "Comprar Pacotes", onPress: () => router.push("/empresa/loja/comprar-pacotes") },
-          ]
-        );
-        return;
-      }
-    }
-
-    switch (action) {
-      case 'promocao':
-        router.push("/empresa/enviar-promocao");
-        break;
-      case 'qr':
-        router.push("/empresa/ler-qr");
-        break;
-      case 'produtos':
-        router.push("/empresa/loja/produtos-destaque");
-        break;
-      case 'perfil':
-        router.push("/empresa/loja/editar-perfil");
-        break;
-      case 'estatisticas':
-        router.push("/empresa/loja/estatisticas");
-        break;
-      case 'avaliacoes':
-        router.push("/empresa/loja/avaliacoes");
-        break;
-      case 'pacotes':
-        router.push("/empresa/loja/comprar-pacotes");
-        break;
+    if (item.rota) {
+      router.push(item.rota as any);
     }
   }
+
+  const menuItems = [
+    { id: "promocoes", titulo: "Enviar Promoção", icone: "megaphone", rota: "/empresa/loja/enviar-promocao", premiumOnly: false },
+    { id: "produtos", titulo: "Produtos Destaque", icone: "storefront", rota: "/empresa/loja/produtos-destaque", premiumOnly: false },
+    { id: "qr", titulo: "Ler QR Code", icone: "qr-code", rota: "/empresa/loja/ler-qr", premiumOnly: true },
+    { id: "pacotes", titulo: "Comprar Pacotes", icone: "wallet", rota: "/empresa/loja/comprar-pacotes", premiumOnly: false },
+    { id: "avaliacoes", titulo: "Avaliações", icone: "star", rota: "/empresa/loja/avaliacoes", premiumOnly: true },
+    { id: "perfil", titulo: "Perfil", icone: "person", rota: "/empresa/loja/editar-perfil", premiumOnly: false },
+  ];
 
   if (loading) {
     return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#667eea" />
+      <View style={styles.container}>
+        <AppHeader title="Dashboard" subtitle="Gestão" showNotifications={true} />
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color="#6D4AFF" />
+        </View>
       </View>
     );
   }
 
-  const limitePromocoes = planType === 'basico' ? 2 : (planType === 'premium' ? 20 : 0);
+  const isPremium = assinatura.plano === "premium";
+  const beneficios = isPremium ? PLANO_BENEFICIOS.premium : PLANO_BENEFICIOS.free;
 
   return (
     <View style={styles.container}>
-      {/* Header Premium Glass */}
-      <LinearGradient colors={["#2a0a65ff", "#6338beff"]} style={styles.headerGradient}>
-        <View style={styles.headerTop}>
-          <View style={{ flex: 1 }} />
-          <View style={styles.headerActions}>
-            <TouchableOpacity style={styles.iconButton}>
-              <Ionicons name="notifications-outline" size={22} color="#FFF" />
-              <View style={styles.notificationBadge}>
-                <Text style={styles.notificationText}>3</Text>
-              </View>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.iconButton} onPress={handleLogout}>
-              <Ionicons name="log-out-outline" size={22} color="#FFF" />
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        <View style={styles.headerContent}>
-          <Text style={styles.greeting}>Olá,</Text>
-          <Text style={styles.storeName}>{storeName}</Text>
-        </View>
-
-        {/* Trial Badge */}
-        {trialStatus.isInTrial && (
-          <View style={styles.trialBadge}>
-            <Ionicons name="time-outline" size={14} color="#FFF" />
-            <Text style={styles.trialText}>
-              {trialStatus.daysRemaining} dias de trial restantes
-            </Text>
-          </View>
-        )}
-      </LinearGradient>
+      <AppHeader title="Dashboard" subtitle="Gestão" showNotifications={true} />
 
       <ScrollView style={styles.scrollView} showsVerticalScrollIndicator={false}>
-        {/* Stats Cards com bordas em gradiente */}
-        <View style={styles.statsContainer}>
-          <View style={styles.statsRow}>
-            <View style={styles.statCard}>
-              <LinearGradient
-                colors={["#667eea", "#764ba2"]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.statBorder}
-              >
-                <View style={styles.statContent}>
-                  <Ionicons name="eye-outline" size={24} color="#667eea" />
-                  <Text style={styles.statValue}>{stats.visualizacoes}</Text>
-                  <Text style={styles.statLabel}>Visualizações</Text>
-                </View>
-              </LinearGradient>
+        {/* Card da Loja - Boas-vindas */}
+        <View style={styles.sectionPad}>
+          <View style={styles.lojaCard}>
+            <View style={styles.greetingRow}>
+              <Text style={styles.lojaGreeting}>Olá, {storeName}</Text>
+              <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout}>
+                <Ionicons name="log-out" size={26} color="#FFF" />
+              </TouchableOpacity>
             </View>
-
-            <View style={styles.statCard}>
-              <LinearGradient
-                colors={["#667eea", "#764ba2"]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.statBorder}
-              >
-                <View style={styles.statContent}>
-                  <Ionicons name="megaphone-outline" size={24} color="#667eea" />
-                  <Text style={styles.statValue}>{stats.promocoesAtivas}</Text>
-                  <Text style={styles.statLabel}>Promoções Ativas</Text>
-                </View>
-              </LinearGradient>
-            </View>
-          </View>
-
-          <View style={styles.statsRow}>
-            <View style={styles.statCard}>
-              <LinearGradient
-                colors={["#667eea", "#764ba2"]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.statBorder}
-              >
-                <View style={styles.statContent}>
-                  <Ionicons name="qr-code-outline" size={24} color="#667eea" />
-                  <Text style={styles.statValue}>{stats.qrCodesUsados}</Text>
-                  <Text style={styles.statLabel}>QR Codes</Text>
-                </View>
-              </LinearGradient>
-            </View>
-
-            <View style={styles.statCard}>
-              <LinearGradient
-                colors={["#667eea", "#764ba2"]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.statBorder}
-              >
-                <View style={styles.statContent}>
-                  <Ionicons name="star-outline" size={24} color="#667eea" />
-                  <Text style={styles.statValue}>{stats.avaliacaoMedia.toFixed(1)}</Text>
-                  <Text style={styles.statLabel}>Avaliação</Text>
-                </View>
-              </LinearGradient>
-            </View>
+            <Text style={styles.lojaCategory}>Loja</Text>
           </View>
         </View>
 
-        {/* Ações da Loja */}
-        <View style={styles.menuContainer}>
-          <Text style={styles.sectionTitle}>Gerenciar Loja</Text>
-
-          {/* Enviar Promoções */}
-          <TouchableOpacity
-            style={styles.actionCard}
-            onPress={() => handleActionPress('promocao', false, true)}
-          >
-            <LinearGradient
-              colors={["#667eea", "#764ba2", "transparent"]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={styles.menuGradient}
-            >
-              <View style={styles.menuContent}>
-                <View style={styles.menuIconContainer}>
-                  <LinearGradient colors={["#EC4899", "#DB2777"]} style={styles.menuIconGradient}>
-                    <Ionicons name="megaphone-outline" size={28} color="#FFF" />
-                  </LinearGradient>
-                </View>
-                <View style={styles.actionContent}>
-                  <View style={styles.actionTitleRow}>
-                    <Text style={styles.actionTitle}>Enviar Promoções</Text>
-                    {planType === 'free' && (
-                      <View style={styles.lockBadge}>
-                        <Ionicons name="lock-closed" size={12} color="#FFF" />
-                      </View>
-                    )}
-                  </View>
-                  <Text style={styles.actionSubtitle}>
-                    {planType === 'free' 
-                      ? 'Plano Básico ou superior necessário' 
-                      : `${stats.promocoesEnviadas}/${limitePromocoes} enviadas este mês`}
-                  </Text>
-                </View>
-                <Ionicons name="chevron-forward" size={24} color="#9CA3AF" />
-              </View>
-            </LinearGradient>
-          </TouchableOpacity>
-
-          {/* Produtos em Destaque */}
-          <TouchableOpacity
-            style={styles.actionCard}
-            onPress={() => handleActionPress('produtos', true)}
-          >
-            <LinearGradient
-              colors={["#667eea", "#764ba2", "transparent"]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={styles.menuGradient}
-            >
-              <View style={styles.menuContent}>
-                <View style={styles.menuIconContainer}>
-                  <LinearGradient colors={["#FFD700", "#FFA500"]} style={styles.menuIconGradient}>
-                    <Ionicons name="star-outline" size={28} color="#FFF" />
-                  </LinearGradient>
-                </View>
-                <View style={styles.actionContent}>
-                  <View style={styles.actionTitleRow}>
-                    <Text style={styles.actionTitle}>Produtos em Destaque</Text>
-                    {planType !== 'premium' && (
-                      <View style={styles.premiumBadge}>
-                        <Ionicons name="diamond" size={12} color="#FFD700" />
-                        <Text style={styles.premiumBadgeText}>Premium</Text>
-                      </View>
-                    )}
-                  </View>
-                  <Text style={styles.actionSubtitle}>
-                    {planType === 'premium' 
-                      ? 'Destaque até 10 produtos' 
-                      : 'Exclusivo para Premium'}
-                  </Text>
-                </View>
-                <Ionicons name="chevron-forward" size={24} color="#9CA3AF" />
-              </View>
-            </LinearGradient>
-          </TouchableOpacity>
-
-          {/* Estatísticas Avançadas */}
-          <TouchableOpacity
-            style={styles.actionCard}
-            onPress={() => handleActionPress('estatisticas', true)}
-          >
-            <LinearGradient
-              colors={["#667eea", "#764ba2", "transparent"]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={styles.menuGradient}
-            >
-              <View style={styles.menuContent}>
-                <View style={styles.menuIconContainer}>
-                  <LinearGradient colors={["#10B981", "#059669"]} style={styles.menuIconGradient}>
-                    <Ionicons name="stats-chart-outline" size={28} color="#FFF" />
-                  </LinearGradient>
-                </View>
-                <View style={styles.actionContent}>
-                  <View style={styles.actionTitleRow}>
-                    <Text style={styles.actionTitle}>Estatísticas Avançadas</Text>
-                    {planType !== 'premium' && (
-                      <View style={styles.premiumBadge}>
-                        <Ionicons name="diamond" size={12} color="#FFD700" />
-                        <Text style={styles.premiumBadgeText}>Premium</Text>
-                      </View>
-                    )}
-                  </View>
-                  <Text style={styles.actionSubtitle}>
-                    {planType === 'premium' 
-                      ? 'Gráficos e relatórios detalhados' 
-                      : 'Exclusivo para Premium'}
-                  </Text>
-                </View>
-                <Ionicons name="chevron-forward" size={24} color="#9CA3AF" />
-              </View>
-            </LinearGradient>
-          </TouchableOpacity>
-
-          {/* Avaliações */}
-          <TouchableOpacity
-            style={styles.actionCard}
-            onPress={() => handleActionPress('avaliacoes')}
-          >
-            <LinearGradient
-              colors={["#667eea", "#764ba2", "transparent"]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={styles.menuGradient}
-            >
-              <View style={styles.menuContent}>
-                <View style={styles.menuIconContainer}>
-                  <LinearGradient colors={["#3B82F6", "#2563EB"]} style={styles.menuIconGradient}>
-                    <Ionicons name="chatbubbles-outline" size={28} color="#FFF" />
-                  </LinearGradient>
-                </View>
-                <View style={styles.actionContent}>
-                  <View style={styles.actionTitleRow}>
-                    <Text style={styles.actionTitle}>Avaliações</Text>
-                    {planType !== 'premium' && (
-                      <View style={styles.lockBadge}>
-                        <Ionicons name="lock-closed" size={12} color="#FFF" />
-                        <Text style={styles.lockBadgeText}>Responder</Text>
-                      </View>
-                    )}
-                  </View>
-                  <Text style={styles.actionSubtitle}>
-                    {planType === 'premium' 
-                      ? 'Ver e responder avaliações' 
-                      : 'Upgrade para responder avaliações'}
-                  </Text>
-                </View>
-                <Ionicons name="chevron-forward" size={24} color="#9CA3AF" />
-              </View>
-            </LinearGradient>
-          </TouchableOpacity>
-
-          {/* Comprar Pacotes de Promoções */}
-          <TouchableOpacity
-            style={styles.actionCard}
-            onPress={() => handleActionPress('pacotes', false, true)}
-          >
-            <LinearGradient
-              colors={["#667eea", "#764ba2", "transparent"]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={styles.menuGradient}
-            >
-              <View style={styles.menuContent}>
-                <View style={styles.menuIconContainer}>
-                  <LinearGradient colors={["#F59E0B", "#D97706"]} style={styles.menuIconGradient}>
-                    <Ionicons name="cart-outline" size={28} color="#FFF" />
-                  </LinearGradient>
-                </View>
-                <View style={styles.actionContent}>
-                  <View style={styles.actionTitleRow}>
-                    <Text style={styles.actionTitle}>Comprar Pacotes</Text>
-                    {planType !== 'premium' && (
-                      <View style={styles.premiumBadge}>
-                        <Ionicons name="diamond" size={12} color="#FFD700" />
-                        <Text style={styles.premiumBadgeText}>Premium</Text>
-                      </View>
-                    )}
-                  </View>
-                  <Text style={styles.actionSubtitle}>
-                    {planType === 'premium' 
-                      ? 'Compre mais promoções extras' 
-                      : 'Exclusivo para Premium'}
-                  </Text>
-                </View>
-                <Ionicons name="chevron-forward" size={24} color="#9CA3AF" />
-              </View>
-            </LinearGradient>
-          </TouchableOpacity>
-
-          {/* Ler QR Code */}
-          <TouchableOpacity
-            style={styles.actionCard}
-            onPress={() => handleActionPress('qr')}
-          >
-            <LinearGradient
-              colors={["#667eea", "#764ba2", "transparent"]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={styles.menuGradient}
-            >
-              <View style={styles.menuContent}>
-                <View style={styles.menuIconContainer}>
-                  <LinearGradient colors={["#10B981", "#059669"]} style={styles.menuIconGradient}>
-                    <Ionicons name="qr-code-outline" size={28} color="#FFF" />
-                  </LinearGradient>
-                </View>
-                <View style={styles.actionContent}>
-                  <Text style={styles.actionTitle}>Ler QR Code</Text>
-                  <Text style={styles.actionSubtitle}>
-                    Valide compras e dê XP aos clientes Premium
-                  </Text>
-                </View>
-                <Ionicons name="chevron-forward" size={24} color="#9CA3AF" />
-              </View>
-            </LinearGradient>
-          </TouchableOpacity>
-
-          {/* Editar Perfil */}
-          <TouchableOpacity
-            style={styles.actionCard}
-            onPress={() => handleActionPress('perfil')}
-          >
-            <LinearGradient
-              colors={["#667eea", "#764ba2", "transparent"]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={styles.menuGradient}
-            >
-              <View style={styles.menuContent}>
-                <View style={styles.menuIconContainer}>
-                  <LinearGradient colors={["#6B7280", "#4B5563"]} style={styles.menuIconGradient}>
-                    <Ionicons name="settings-outline" size={28} color="#FFF" />
-                  </LinearGradient>
-                </View>
-                <View style={styles.actionContent}>
-                  <Text style={styles.actionTitle}>Editar Perfil</Text>
-                  <Text style={styles.actionSubtitle}>
-                    Atualize informações da loja
-                  </Text>
-                </View>
-                <Ionicons name="chevron-forward" size={24} color="#9CA3AF" />
-              </View>
-            </LinearGradient>
-          </TouchableOpacity>
-
-          {/* Botão de Upgrade */}
-          {planType !== 'premium' && (
-            <TouchableOpacity
-              style={styles.upgradeButton}
-              onPress={() => setShowUpgradeModal(true)}
-            >
-              <LinearGradient colors={["#6D4AFF", "#5936CC"]} style={styles.upgradeButtonGradient}>
-                <Ionicons name="diamond" size={24} color="#FFD700" />
-                <Text style={styles.upgradeButtonText}>
-                  {planType === 'basico' ? 'Fazer Upgrade para Premium' : 'Assinar Plano'}
+        {/* Card de Assinatura */}
+        <View style={styles.sectionPad}>
+          <View style={[styles.assinaturaCard, isPremium ? styles.assinaturaPremium : styles.assinaturaFree]}>
+            <View style={styles.assinaturaHeader}>
+              <View>
+                <Text style={styles.assinaturaTitulo}>{isPremium ? "Premium" : "Free"}</Text>
+                <Text style={styles.assinaturaSubtitulo}>
+                  {isPremium ? "Desbloqueie todo o potencial" : "Comece sua jornada"}
                 </Text>
-                <Ionicons name="arrow-forward" size={20} color="#FFF" />
-              </LinearGradient>
-            </TouchableOpacity>
-          )}
+              </View>
+            </View>
+
+            {/* Data de Expiração (se Premium) */}
+            {isPremium && assinatura.dataExpiracao && (
+              <View style={styles.assinaturaData}>
+                <Text style={styles.assinaturaDataLabel}>Expira em:</Text>
+                <Text style={styles.assinaturaDataValor}>
+                  {new Date(assinatura.dataExpiracao).toLocaleDateString("pt-BR")}
+                </Text>
+              </View>
+            )}
+
+            {/* Limites */}
+            <View style={styles.assinaturaLimites}>
+              <View style={styles.limiteItem}>
+                <View style={styles.limiteIconRow}>
+                  <Ionicons
+                    name="megaphone"
+                    size={18}
+                    color={isPremium ? "#6D4AFF" : "#9CA3AF"}
+                  />
+                  <Text style={styles.limiteLabel}>Promoções</Text>
+                </View>
+                <Text style={styles.limiteValor}>
+                  {assinatura.promocoesUsadas}/{assinatura.promocoesLimite}
+                </Text>
+              </View>
+
+              <View style={styles.limiteBar}>
+                <View
+                  style={[
+                    styles.limiteBarFill,
+                    {
+                      width: `${(assinatura.promocoesUsadas / assinatura.promocoesLimite) * 100}%`,
+                      backgroundColor: isPremium ? "#6D4AFF" : "#E5E7EB",
+                    },
+                  ]}
+                />
+              </View>
+
+              {assinatura.promocoesUsadas >= assinatura.promocoesLimite && (
+                <Text style={styles.limiteEsgotadoMsg}>Limite atingido</Text>
+              )}
+            </View>
+
+            {/* Benefícios */}
+            <View style={styles.beneficiosList}>
+              {beneficios.map((beneficio, index) => (
+                <View key={index} style={styles.beneficioItem}>
+                  <View
+                    style={[
+                      styles.beneficioIcone,
+                      beneficio.incluso ? styles.beneficioIconeAtivo : styles.beneficioIconeInativo,
+                    ]}
+                  >
+                    <Ionicons
+                      name={beneficio.icone as any}
+                      size={16}
+                      color={beneficio.incluso ? "#10B981" : "#D1D5DB"}
+                    />
+                  </View>
+                  <Text
+                    style={[
+                      styles.beneficioTexto,
+                      !beneficio.incluso && styles.beneficioTextoInativo,
+                    ]}
+                  >
+                    {beneficio.texto}
+                  </Text>
+                </View>
+              ))}
+            </View>
+
+            {/* Botão Fazer Upgrade (apenas para Free) */}
+            {!isPremium && (
+              <TouchableOpacity
+                style={styles.btnUpgrade}
+                onPress={() => setShowUpgradeModal(true)}
+              >
+                <Ionicons name="rocket" size={20} color="#FFF" />
+                <Text style={styles.btnUpgradeText}>Fazer Upgrade para Premium</Text>
+              </TouchableOpacity>
+            )}
+          </View>
         </View>
 
-        <View style={{ height: 40 }} />
+        {/* 3 Cards Rápidos - Estilo Professor */}
+        <View style={styles.quickStatsContainer}>
+          <View style={styles.quickStatCard}>
+            <Ionicons name="eye" size={28} color="#6D4AFF" />
+            <Text style={styles.quickStatValue}>{stats.visualizacoes}</Text>
+            <Text style={styles.quickStatLabel}>Visualizações no perfil</Text>
+          </View>
+
+          <View style={styles.quickStatCard}>
+            <Ionicons name="qr-code" size={28} color="#6D4AFF" />
+            <Text style={styles.quickStatValue}>{stats.qrCodesLidos}</Text>
+            <Text style={styles.quickStatLabel}>QR Codes lidos</Text>
+          </View>
+
+          <View style={styles.quickStatCard}>
+            <Ionicons name="star" size={28} color="#6D4AFF" />
+            <Text style={styles.quickStatValue}>{stats.clientesMes}</Text>
+            <Text style={styles.quickStatLabel}>Avaliações</Text>
+          </View>
+        </View>
+
+        {/* Gerenciamento */}
+        <View style={styles.menuSection}>
+          <Text style={styles.menuTitle}>Gerenciamento</Text>
+          <View style={styles.menuGrid}>
+            {menuItems.map((item) => {
+              const isLocked = item.premiumOnly && !isPremium;
+
+              return (
+                <TouchableOpacity
+                  key={item.id}
+                  style={[
+                    styles.menuCard,
+                    isLocked && styles.menuCardLocked,
+                  ]}
+                  onPress={() => handleMenuPress(item)}
+                  activeOpacity={0.7}
+                >
+                  <View style={styles.iconContainer}>
+                    <Ionicons
+                      name={item.icone as any}
+                      size={32}
+                      color={isLocked ? "#CCC" : "#6D4AFF"}
+                    />
+                    {isLocked && (
+                      <View style={styles.lockBadge}>
+                        <Ionicons name="lock-closed" size={14} color="#FFF" />
+                      </View>
+                    )}
+                  </View>
+                  <Text
+                    style={[
+                      styles.menuCardTitle,
+                      isLocked && styles.menuCardTitleLocked,
+                    ]}
+                  >
+                    {item.titulo}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
       </ScrollView>
 
-      <UpgradeModal
+      {/* Modal de Upgrade */}
+      <UpgradeModalLoja
         visible={showUpgradeModal}
         onClose={() => setShowUpgradeModal(false)}
-        userType="loja"
       />
     </View>
   );
@@ -626,224 +394,272 @@ export default function LojaDashboardScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#F8F9FE",
+    backgroundColor: "#F9FAFB",
   },
   loadingContainer: {
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
-    backgroundColor: "#F8F9FE",
-  },
-  headerGradient: {
-    paddingTop: 60,
-    paddingBottom: 24,
-    paddingHorizontal: 20,
-    borderBottomLeftRadius: 30,
-    borderBottomRightRadius: 30,
-  },
-  headerTop: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 20,
-  },
-  headerActions: {
-    flexDirection: "row",
-    gap: 10,
-  },
-  iconButton: {
-    width: 40,
-    height: 40,
-    backgroundColor: "rgba(255, 255, 255, 0.15)",
-    borderRadius: 12,
-    justifyContent: "center",
-    alignItems: "center",
-    position: "relative",
-  },
-  notificationBadge: {
-    position: "absolute",
-    top: 6,
-    right: 6,
-    width: 16,
-    height: 16,
-    backgroundColor: "#FF4757",
-    borderRadius: 8,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  notificationText: {
-    fontSize: 9,
-    fontWeight: "700",
-    color: "#FFF",
-  },
-  headerContent: {
-    marginBottom: 10,
-  },
-  greeting: {
-    fontSize: 16,
-    color: "rgba(255, 255, 255, 0.9)",
-    marginBottom: 4,
-  },
-  storeName: {
-    fontSize: 28,
-    fontWeight: "800",
-    color: "#FFF",
-  },
-  trialBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    backgroundColor: "rgba(255, 255, 255, 0.15)",
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
-    alignSelf: "flex-start",
-  },
-  trialText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#FFF",
   },
   scrollView: {
     flex: 1,
   },
-  statsContainer: {
-    paddingHorizontal: 20,
-    marginTop: 10,
+  sectionPad: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
   },
-  statsRow: {
-    flexDirection: "row",
-    gap: 10,
-    marginBottom: 10,
-  },
-  statCard: {
-    flex: 1,
-    borderRadius: 16,
-  },
-  statBorder: {
-    padding: 2,
-    borderRadius: 16,
-  },
-  statContent: {
-    backgroundColor: "#FFF",
-    borderRadius: 14,
-    padding: 14,
-    alignItems: "center",
-  },
-  statValue: {
-    fontSize: 24,
-    fontWeight: "700",
-    color: "#1F2937",
-    marginTop: 8,
-    marginBottom: 2,
-  },
-  statLabel: {
-    fontSize: 12,
-    fontWeight: "500",
-    color: "#6B7280",
-  },
-  menuContainer: {
-    paddingHorizontal: 20,
-    marginTop: 12,
-  },
-  sectionTitle: {
-    fontSize: 20,
-    fontWeight: "700",
-    color: "#1F2937",
-    marginBottom: 16,
-  },
-  actionCard: {
+
+  // LOJA CARD (Boas-vindas)
+  lojaCard: {
+    backgroundColor: "#6D4AFF",
     borderRadius: 20,
-    overflow: "hidden",
-    backgroundColor: "#FFF",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
-    elevation: 4,
-    marginBottom: 13,
+    padding: 20,
+    minHeight: 100,
+    marginBottom: -2,
   },
-  menuGradient: {
-    padding: 2,
-  },
-  menuContent: {
+  greetingRow: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#FFF",
-    borderRadius: 18,
-    padding: 16,
+    gap: 6,
+    marginBottom: -6,
   },
-  menuIconContainer: {
-    marginRight: 16,
+  lojaGreeting: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: "#FFF",
+    flex: 1,
   },
-  menuIconGradient: {
-    width: 56,
-    height: 56,
-    borderRadius: 16,
+  lojaCategory: {
+    fontSize: 14,
+    color: "#ffffffde",
+    marginTop: 4,
+  },
+  logoutBtn: {
+    marginLeft: "auto",
+    width: 44,
+    height: 44,
+    borderRadius: 10,
     justifyContent: "center",
     alignItems: "center",
   },
-  actionContent: {
-    flex: 1,
+
+  // ASSINATURA CARD
+  assinaturaCard: {
+    borderRadius: 16,
+    paddingVertical: 24,
+    paddingHorizontal: 14,
+    gap: 12,
+    borderWidth: 2,
   },
-  actionTitleRow: {
+  assinaturaPremium: {
+    backgroundColor: "#FFF",
+    borderColor: "#6D4AFF",
+  },
+  assinaturaFree: {
+    backgroundColor: "#FFF",
+    borderColor: "#E5E7EB",
+  },
+  assinaturaHeader: {
     flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    marginBottom: 4,
+    justifyContent: "space-between",
+    alignItems: "flex-start",
   },
-  actionTitle: {
-    fontSize: 17,
+  assinaturaTitulo: {
+    fontSize: 18,
     fontWeight: "700",
-    color: "#1F2937",
+    color: "#6D4AFF",
   },
-  actionSubtitle: {
+  assinaturaSubtitulo: {
+    fontSize: 13,
+    color: "#6B7280",
+    marginTop: 2,
+  },
+  assinaturaData: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    backgroundColor: "#F3F4F6",
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  assinaturaDataLabel: {
     fontSize: 13,
     color: "#6B7280",
   },
-  lockBadge: {
+  assinaturaDataValor: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#1F2937",
+  },
+  assinaturaLimites: {
+    gap: 12,
+  },
+  limiteItem: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  limiteIconRow: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#9CA3AF",
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-    gap: 4,
+    gap: 12,
   },
-  lockBadgeText: {
-    fontSize: 10,
-    color: "#FFF",
-    fontWeight: "600",
+  limiteLabel: {
+    fontSize: 13,
+    color: "#374151",
   },
-  premiumBadge: {
+  limiteValor: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#1F2937",
+  },
+  limiteBar: {
+    height: 6,
+    backgroundColor: "#E5E7EB",
+    borderRadius: 3,
+    overflow: "hidden",
+  },
+  limiteBarFill: {
+    height: "100%",
+    borderRadius: 3,
+  },
+  limiteEsgotadoMsg: {
+    fontSize: 11,
+    color: "#EF4444",
+  },
+
+  // BENEFÍCIOS
+  beneficiosList: {
+    gap: 12,
+  },
+  beneficioItem: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#1F2937",
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-    gap: 4,
+    gap: 10,
   },
-  premiumBadgeText: {
-    fontSize: 10,
-    color: "#FFD700",
-    fontWeight: "600",
+  beneficioIcone: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    justifyContent: "center",
+    alignItems: "center",
   },
-  upgradeButton: {
-    marginTop: 20,
-    marginBottom: 10,
+  beneficioIconeAtivo: {
+    backgroundColor: "#D1FAE5",
   },
-  upgradeButtonGradient: {
+  beneficioIconeInativo: {
+    backgroundColor: "#F3F4F6",
+  },
+  beneficioTexto: {
+    fontSize: 13,
+    color: "#374151",
+    flex: 1,
+  },
+  beneficioTextoInativo: {
+    color: "#9CA3AF",
+  },
+
+  // UPGRADE BUTTON
+  btnUpgrade: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 12,
-    paddingVertical: 16,
+    gap: 8,
+    backgroundColor: "#6D4AFF",
+    paddingVertical: 14,
     borderRadius: 12,
+    marginTop: 12,
   },
-  upgradeButtonText: {
-    fontSize: 17,
-    fontWeight: "700",
+  btnUpgradeText: {
     color: "#FFF",
+    fontSize: 14,
+    fontWeight: "700",
+  },
+
+  // QUICK STATS CARDS (Professor Style)
+  quickStatsContainer: { 
+    flexDirection: "row", 
+    paddingHorizontal: 16, 
+    paddingVertical: 8, 
+    gap: 10 
+  },
+  quickStatCard: {
+    flex: 1,
+    backgroundColor: "#FFF",
+    borderRadius: 12,
+    padding: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+  },
+
+  quickStatValue: { 
+    fontSize: 18, 
+    fontWeight: "700", 
+    color: "#1F2937", 
+    marginTop: 8 
+  },
+  quickStatLabel: { 
+    fontSize: 12, 
+    color: "#6B7280", 
+    marginTop: 4,
+    textAlign: "center",
+  },
+
+  // MENU
+  menuSection: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    paddingBottom: 32,
+  },
+  menuTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: "#1F2937",
+    marginBottom: 12,
+  },
+  menuGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 12,
+  },
+  menuCard: {
+    width: "48%",
+    backgroundColor: "#FFF",
+    borderRadius: 12,
+    paddingVertical: 24,
+    paddingHorizontal: 8,
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+    alignItems: "center",
+    gap: 10,
+  },
+  menuCardLocked: {
+    opacity: 0.6,
+  },
+  menuCardTitle: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#1F2937",
+    textAlign: "center",
+  },
+  menuCardTitleLocked: {
+    color: "#9CA3AF",
+  },
+  iconContainer: {
+    position: "relative",
+  },
+  lockBadge: {
+    position: "absolute",
+    top: -8,
+    right: -12,
+    backgroundColor: "#FFD700",
+    borderRadius: 12,
+    width: 24,
+    height: 24,
+    justifyContent: "center",
+    alignItems: "center",
   },
 });

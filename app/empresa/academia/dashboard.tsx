@@ -1,6 +1,5 @@
-// app/empresa/academia/dashboard.tsx - PREMIUM GLASS FINAL
+// app/empresa/academia/dashboard.tsx
 import { Ionicons } from "@expo/vector-icons";
-import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import {
@@ -14,34 +13,79 @@ import {
 } from "react-native";
 import AppHeader from "../../../components/AppHeader";
 import { supabase } from "../../../lib/supabase";
-import { useTrial } from "../../../hooks/useTrial";
+import { useAuth } from "../../../context/AuthContext";
+import UpgradeModalAcademia from "../../../components/UpgradeModalAcademia";
 
 interface Stats {
   quadras: number;
   reservasHoje: number;
   planosAtivos: number;
   torneios: number;
+  visualizacoesPerfil: number;
 }
 
-export default function DashboardPremiumGlass() {
+interface AssinaturaInfo {
+  plano: string;
+  dataInicio: string | null;
+  dataExpiracao: string | null;
+  quadrasUsadas: number;
+  quadrasLimite: number;
+  torneiosUsados: number;
+  torneiosLimite: number;
+  promocoesUsadas: number;
+  promocoesLimite: number;
+}
+
+const PLANO_BENEFICIOS = {
+  free: [
+    { icone: "megaphone-outline", texto: "2 envios de promoções por mês", incluso: true },
+    { icone: "tennisball-outline", texto: "Sem cadastro de quadras", incluso: false },
+    { icone: "trophy-outline", texto: "Sem criação de torneios", incluso: false },
+    { icone: "podium-outline", texto: "Sem gestão de rankings", incluso: false },
+    { icone: "layers-outline", texto: "Sem cadastro de planos", incluso: false },
+    { icone: "star-outline", texto: "Sem destaque na lista de academias", incluso: false },
+  ],
+  premium: [
+    { icone: "megaphone", texto: "10 envios de promoções por mês", incluso: true },
+    { icone: "tennisball", texto: "Cadastro e gerenciamento de quadras", incluso: true },
+    { icone: "trophy", texto: "Criação de torneios", incluso: true },
+    { icone: "podium", texto: "Criação e gestão de rankings", incluso: true },
+    { icone: "layers", texto: "Cadastrar planos de aulas", incluso: true },
+    { icone: "star", texto: "Destaque na lista de academias", incluso: true },
+  ],
+};
+
+export default function AcademiaaDashboardScreen() {
+  const { user } = useAuth();
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [academyName, setAcademyName] = useState("Academia");
-  const [userId, setUserId] = useState<string | null>(null);
+  const [plano, setPlano] = useState("free");
+  const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const [stats, setStats] = useState<Stats>({
     quadras: 0,
     reservasHoje: 0,
     planosAtivos: 0,
     torneios: 0,
+    visualizacoesPerfil: 0,
+  });
+  const [assinatura, setAssinatura] = useState<AssinaturaInfo>({
+    plano: "free",
+    dataInicio: null,
+    dataExpiracao: null,
+    quadrasUsadas: 0,
+    quadrasLimite: 2,
+    torneiosUsados: 0,
+    torneiosLimite: 0,
+    promocoesUsadas: 0,
+    promocoesLimite: 2,
   });
   const [notificacoesNaoLidas, setNotificacoesNaoLidas] = useState(0);
-  const { trialStatus } = useTrial(userId || "");
 
   useEffect(() => {
     carregarStats();
     carregarNotificacoes();
     
-    // Atualizar notificações a cada 30 segundos
     const interval = setInterval(carregarNotificacoes, 30000);
     return () => clearInterval(interval);
   }, []);
@@ -51,24 +95,28 @@ export default function DashboardPremiumGlass() {
       const {
         data: { user },
       } = await supabase.auth.getUser();
-      if (!user) return;
+      if (!user) {
+        router.replace("/empresa/login");
+        return;
+      }
 
-      setUserId(user.id);
-
-      // Carregar nome da academia
       const { data: profile } = await supabase
         .from("profiles")
-        .select("name")
+        .select("name, plan_type, plano_expira_em, created_at")
         .eq("id", user.id)
         .single();
 
       if (profile) {
         setAcademyName(profile.name || "Academia");
+        setPlano(profile.plan_type || "free");
       }
 
-      // Carregar estatísticas
-      const [quadras, reservas, planos, torneios] = await Promise.all([
-        supabase.from("quadras").select("id", { count: "exact" }).eq("empresa_id", user.id),
+      const inicioMes = new Date();
+      inicioMes.setDate(1);
+      inicioMes.setHours(0, 0, 0, 0);
+
+      const [quadras, reservas, planos, torneios, visualizacoes, promocoes] = await Promise.all([
+        supabase.from("quadras").select("id", { count: "exact" }).eq("academia_id", user.id),
         supabase
           .from("reservas")
           .select("id", { count: "exact" })
@@ -76,15 +124,43 @@ export default function DashboardPremiumGlass() {
           .eq("data", new Date().toISOString().split("T")[0]),
         supabase.from("planos").select("id", { count: "exact" }).eq("empresa_id", user.id),
         supabase.from("torneios").select("id", { count: "exact" }).eq("empresa_id", user.id),
+        supabase
+          .from("perfil_visualizacoes")
+          .select("id", { count: "exact", head: true })
+          .eq("perfil_id", user.id)
+          .gte("visualizado_em", inicioMes.toISOString()),
+        supabase
+          .from("promocoes")
+          .select("id", { count: "exact", head: true })
+          .eq("empresa_id", user.id)
+          .eq("tipo_empresa", "academia")
+          .gte("created_at", inicioMes.toISOString()),
       ]);
+
+      const isPremiumCheck = profile?.plan_type === "premium";
+      const totalPromocoes = promocoes.count || 0;
 
       setStats({
         quadras: quadras.count || 0,
         reservasHoje: reservas.count || 0,
         planosAtivos: planos.count || 0,
         torneios: torneios.count || 0,
+        visualizacoesPerfil: visualizacoes.count || 0,
+      });
+
+      setAssinatura({
+        plano: profile?.plan_type || "free",
+        dataInicio: profile?.created_at || null,
+        dataExpiracao: profile?.plano_expira_em || null,
+        quadrasUsadas: quadras.count || 0,
+        quadrasLimite: isPremiumCheck ? 999 : 0,
+        torneiosUsados: torneios.count || 0,
+        torneiosLimite: isPremiumCheck ? 999 : 0,
+        promocoesUsadas: totalPromocoes,
+        promocoesLimite: isPremiumCheck ? 10 : 2,
       });
     } catch (error) {
+      console.error("Erro ao carregar stats:", error);
     } finally {
       setLoading(false);
     }
@@ -102,9 +178,9 @@ export default function DashboardPremiumGlass() {
         .eq("lida", false);
 
       if (error) throw error;
-
       setNotificacoesNaoLidas(count || 0);
     } catch (error) {
+      console.error("Erro ao carregar notificações:", error);
     }
   }
 
@@ -124,59 +200,52 @@ export default function DashboardPremiumGlass() {
 
   const menuItems = [
     {
-      id: "ler-qr",
-      titulo: "🎫 Ler QR Code",
-      subtitulo: "Validar reservas e dar XP",
-      icone: "qr-code",
-      gradient: ["#6D4AFF", "#5A3DD9"],
-      rota: "/empresa/ler-qr",
-    },
-    {
-      id: "enviar-alerta",
-      titulo: "📣 Enviar Alerta",
-      subtitulo: "Torneios, rankings e promoções",
-      icone: "megaphone",
-      gradient: ["#F59E0B", "#D97706"],
-      rota: "/empresa/academia/enviar-alerta",
-    },
-    {
       id: "quadras",
       titulo: "Minhas Quadras",
-      subtitulo: "Gestão completa",
       icone: "tennisball",
-      gradient: ["#667eea", "#764ba2"],
       rota: "/empresa/academia/minhas-quadras",
     },
     {
       id: "planos",
-      titulo: "Planos e Valores",
-      subtitulo: "Configure preços",
-      icone: "pricetag",
-      gradient: ["#667eea", "#764ba2"],
+      titulo: "Planos",
+      icone: "layers",
       rota: "/empresa/academia/planos",
     },
     {
       id: "torneios",
       titulo: "Torneios",
-      subtitulo: "Crie e gerencie",
       icone: "trophy",
-      gradient: ["#667eea", "#764ba2"],
       rota: "/empresa/academia/torneios",
     },
     {
       id: "rankings",
       titulo: "Rankings",
-      subtitulo: "Sistema de pontos",
       icone: "podium",
-      gradient: ["#667eea", "#764ba2"],
       rota: "/empresa/academia/rankings",
     },
     {
+      id: "ler-qr",
+      titulo: "Ler QR Code",
+      icone: "qr-code",
+      rota: "/empresa/academia/ler-qr",
+      premiumOnly: true,
+    },
+    {
+      id: "enviar-alerta",
+      titulo: "Enviar Alerta",
+      icone: "megaphone",
+      rota: "/empresa/academia/enviar-alerta",
+    },
+    {
+      id: "comprar-pacotes",
+      titulo: "Comprar Pacotes",
+      icone: "wallet",
+      rota: "/empresa/academia/comprar-pacotes",
+    },
+    {
       id: "perfil",
-      titulo: "Editar Perfil",
-      subtitulo: "Fotos e redes sociais",
-      icone: "create",
-      gradient: ["#667eea", "#764ba2"],
+      titulo: "Perfil",
+      icone: "person",
       rota: "/empresa/academia/perfil",
     },
   ];
@@ -184,166 +253,191 @@ export default function DashboardPremiumGlass() {
   if (loading) {
     return (
       <View style={styles.container}>
-        <AppHeader title="Dashboard" />
+        <AppHeader 
+          title="Dashboard" 
+          subtitle="Gestão"
+          showNotifications={true}
+        />
         <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color="#667eea" />
+          <ActivityIndicator size="large" color="#6D4AFF" />
         </View>
       </View>
     );
   }
 
+  const isPremium = plano === "premium";
+  const beneficios = isPremium ? PLANO_BENEFICIOS.premium : PLANO_BENEFICIOS.free;
+
   return (
     <View style={styles.container}>
-      {/* Header com gradiente sutil */}
-      <LinearGradient colors={["#2a0a65ff", "#6338beff"]} style={styles.headerGradient}>
-        <View style={styles.headerTop}>
-          <View style={{ flex: 1 }} />
-          <View style={styles.headerActions}>
-            <TouchableOpacity 
-              style={styles.iconButton}
-              onPress={() => router.push("/empresa/academia/notificacoes")}
-            >
-              <Ionicons name="notifications-outline" size={22} color="#FFF" />
-              {notificacoesNaoLidas > 0 && (
-                <View style={styles.notificationBadge}>
-                  <Text style={styles.notificationText}>
-                    {notificacoesNaoLidas > 99 ? "99+" : notificacoesNaoLidas}
-                  </Text>
-                </View>
-              )}
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.iconButton} onPress={handleLogout}>
-              <Ionicons name="log-out-outline" size={22} color="#FFF" />
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        <View style={styles.headerContent}>
-          <Text style={styles.greeting}>Olá,</Text>
-          <Text style={styles.academyName}>{academyName}</Text>
-        </View>
-
-        {/* Trial Badge */}
-        {trialStatus.isInTrial && (
-          <View style={styles.trialBadge}>
-            <Ionicons name="time-outline" size={14} color="#FFF" />
-            <Text style={styles.trialText}>
-              {trialStatus.daysRemaining} dias de trial restantes
-            </Text>
-          </View>
-        )}
-      </LinearGradient>
+      <AppHeader 
+        title="Dashboard" 
+        subtitle="Gestão"
+        showNotifications={true}
+      />
 
       <ScrollView style={styles.scrollView} showsVerticalScrollIndicator={false}>
-        {/* Stats Cards */}
-        <View style={styles.statsContainer}>
-          <View style={styles.statsRow}>
-            {/* Card 1 - Quadras */}
-            <View style={styles.statCard}>
-              <LinearGradient
-                colors={["#667eea", "#764ba2"]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.statBorder}
-              >
-                <View style={styles.statContent}>
-                  <Ionicons name="tennisball" size={24} color="#667eea" />
-                  <Text style={styles.statValue}>{stats.quadras}</Text>
-                  <Text style={styles.statLabel}>Quadras</Text>
-                </View>
-              </LinearGradient>
-            </View>
-
-            {/* Card 2 - Reservas */}
-            <View style={styles.statCard}>
-              <LinearGradient
-                colors={["#667eea", "#764ba2"]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.statBorder}
-              >
-                <View style={styles.statContent}>
-                  <Ionicons name="calendar" size={24} color="#667eea" />
-                  <Text style={styles.statValue}>{stats.reservasHoje}</Text>
-                  <Text style={styles.statLabel}>Hoje</Text>
-                </View>
-              </LinearGradient>
-            </View>
-          </View>
-
-          <View style={styles.statsRow}>
-            {/* Card 3 - Torneios */}
-            <View style={styles.statCard}>
-              <LinearGradient
-                colors={["#667eea", "#764ba2"]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.statBorder}
-              >
-                <View style={styles.statContent}>
-                  <Ionicons name="trophy" size={24} color="#667eea" />
-                  <Text style={styles.statValue}>{stats.torneios}</Text>
-                  <Text style={styles.statLabel}>Torneios</Text>
-                </View>
-              </LinearGradient>
-            </View>
-
-            {/* Card 4 - Planos */}
-            <View style={styles.statCard}>
-              <LinearGradient
-                colors={["#667eea", "#764ba2"]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.statBorder}
-              >
-                <View style={styles.statContent}>
-                  <Ionicons name="pricetag" size={24} color="#667eea" />
-                  <Text style={styles.statValue}>{stats.planosAtivos}</Text>
-                  <Text style={styles.statLabel}>Planos</Text>
-                </View>
-              </LinearGradient>
+        {/* Academia Card */}
+        <View style={styles.academiaCardContainer}>
+          <View style={styles.academiaCard}>
+            <View style={styles.academiaLeft}>
+              <View style={styles.greetingRow}>
+                <Text style={styles.academiaGreeting}>Olá, {academyName}</Text>
+                <TouchableOpacity 
+                  style={styles.logoutBtn}
+                  onPress={handleLogout}
+                >
+                  <Ionicons name="log-out" size={28} color="#FFF" />
+                </TouchableOpacity>
+              </View>
+              <Text style={styles.academiaCategory}>Academia</Text>
             </View>
           </View>
         </View>
 
-        {/* Menu Items */}
-        <View style={styles.menuContainer}>
-          <Text style={styles.sectionTitle}>Gerenciar Academia</Text>
+        {/* Card de Assinatura */}
+        <View style={styles.sectionPad}>
+          <View style={[styles.assinaturaCard, isPremium ? styles.assinaturaPremium : styles.assinaturaFree]}>
+            <View style={styles.assinaturaHeader}>
+              <View>
+                <Text style={styles.assinaturaTitulo}>{isPremium ? "Premium" : "Free"}</Text>
+                <Text style={styles.assinaturaSubtitulo}>
+                  {isPremium ? "Desbloqueie todo o potencial" : "Comece sua jornada"}
+                </Text>
+              </View>
+            </View>
 
-          {menuItems.map((item, index) => (
-            <TouchableOpacity
-              key={item.id}
-              style={[styles.menuCard, { marginTop: index === 0 ? 0 : 13 }]}
-              onPress={() => router.push(item.rota as any)}
-              activeOpacity={0.7}
-            >
-              <LinearGradient
-                colors={[item.gradient[0], item.gradient[1], "transparent"]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.menuGradient}
-              >
-                <View style={styles.menuContent}>
-                  <View style={styles.menuIconContainer}>
-                    <LinearGradient colors={[item.gradient[0], item.gradient[1]]} style={styles.menuIconGradient}>
-                      <Ionicons name={item.icone as any} size={28} color="#FFF" />
-                    </LinearGradient>
-                  </View>
+            {/* Data de Expiração (se Premium) */}
+            {isPremium && assinatura.dataExpiracao && (
+              <View style={styles.assinaturaData}>
+                <Text style={styles.assinaturaDataLabel}>Expira em:</Text>
+                <Text style={styles.assinaturaDataValor}>
+                  {new Date(assinatura.dataExpiracao).toLocaleDateString("pt-BR")}
+                </Text>
+              </View>
+            )}
 
-                  <View style={styles.menuTextContainer}>
-                    <Text style={styles.menuTitle}>{item.titulo}</Text>
-                    <Text style={styles.menuSubtitle}>{item.subtitulo}</Text>
-                  </View>
-
-                  <Ionicons name="chevron-forward" size={24} color="#9CA3AF" />
+            {/* Limites */}
+            <View style={styles.assinaturaLimites}>
+              <View style={styles.limiteItem}>
+                <View style={styles.limiteIconRow}>
+                  <Ionicons
+                    name="megaphone"
+                    size={18}
+                    color={isPremium ? "#6D4AFF" : "#9CA3AF"}
+                  />
+                  <Text style={styles.limiteLabel}>Promoções/Alertas</Text>
                 </View>
-              </LinearGradient>
-            </TouchableOpacity>
-          ))}
+                <Text style={styles.limiteValor}>
+                  {assinatura.promocoesUsadas}/{assinatura.promocoesLimite}
+                </Text>
+              </View>
+
+              <View style={styles.limiteBar}>
+                <View
+                  style={[
+                    styles.limiteBarFill,
+                    {
+                      width: `${(assinatura.promocoesUsadas / assinatura.promocoesLimite) * 100}%`,
+                      backgroundColor: isPremium ? "#6D4AFF" : "#E5E7EB",
+                    },
+                  ]}
+                />
+              </View>
+
+              {assinatura.promocoesUsadas >= assinatura.promocoesLimite && (
+                <Text style={styles.limiteEsgotadoMsg}>Limite atingido</Text>
+              )}
+            </View>
+
+            {/* Benefícios */}
+            <View style={styles.beneficiosList}>
+              {beneficios.map((beneficio, index) => (
+                <View key={index} style={styles.beneficioItem}>
+                  <View
+                    style={[
+                      styles.beneficioIcone,
+                      beneficio.incluso ? styles.beneficioIconeAtivo : styles.beneficioIconeInativo,
+                    ]}
+                  >
+                    <Ionicons
+                      name={beneficio.icone as any}
+                      size={16}
+                      color={beneficio.incluso ? "#10B981" : "#D1D5DB"}
+                    />
+                  </View>
+                  <Text
+                    style={[
+                      styles.beneficioTexto,
+                      !beneficio.incluso && styles.beneficioTextoInativo,
+                    ]}
+                  >
+                    {beneficio.texto}
+                  </Text>
+                </View>
+              ))}
+            </View>
+
+            {!isPremium && (
+              <TouchableOpacity
+                style={styles.btnUpgrade}
+                onPress={() => setShowUpgradeModal(true)}
+              >
+                <Ionicons name="rocket" size={20} color="#FFF" />
+                <Text style={styles.btnUpgradeText}>Fazer Upgrade para Premium</Text>
+              </TouchableOpacity>
+            )}
+          </View>
         </View>
 
-        <View style={{ height: 40 }} />
+        {/* 3 Estatísticas Rápidas */}
+        <View style={styles.quickStatsContainer}>
+          <View style={styles.quickStatCard}>
+            <Ionicons name="tennisball" size={28} color="#6D4AFF" />
+            <Text style={styles.quickStatValue}>{stats.quadras}</Text>
+            <Text style={styles.quickStatLabel}>Quadras</Text>
+          </View>
+
+          <View style={[styles.quickStatCard, styles.quickStatCardCenter]}>
+            <Ionicons name="eye" size={28} color="#FFF" />
+            <Text style={[styles.quickStatValue, { color: "#FFF" }]}>{stats.visualizacoesPerfil}</Text>
+            <Text style={[styles.quickStatLabel, { color: "rgba(255,255,255,0.8)" }]}>Visualizações</Text>
+          </View>
+
+          <View style={styles.quickStatCard}>
+            <Ionicons name="calendar" size={28} color="#6D4AFF" />
+            <Text style={styles.quickStatValue}>{stats.reservasHoje}</Text>
+            <Text style={styles.quickStatLabel}>Reservas hoje</Text>
+          </View>
+        </View>
+
+        {/* Gerenciamento */}
+        <View style={styles.menuSection}>
+          <Text style={styles.menuTitle}>Gerenciamento</Text>
+          <View style={styles.menuGrid}>
+            {menuItems.map((item) => (
+              <TouchableOpacity
+                key={item.id}
+                style={styles.menuCard}
+                onPress={() => router.push(item.rota as any)}
+                activeOpacity={0.7}
+              >
+                <Ionicons 
+                  name={item.icone as any} 
+                  size={32} 
+                  color="#6D4AFF" 
+                />
+                <Text style={styles.menuCardTitle}>{item.titulo}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
       </ScrollView>
+
+      <UpgradeModalAcademia
+        visible={showUpgradeModal}
+        onClose={() => setShowUpgradeModal(false)}
+      />
     </View>
   );
 }
@@ -351,172 +445,248 @@ export default function DashboardPremiumGlass() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#F8F9FE",
+    backgroundColor: "#F9FAFB",
   },
   loadingContainer: {
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
   },
-  headerGradient: {
-    paddingTop: 60,
-    paddingBottom: 24,
-    paddingHorizontal: 20,
-    borderBottomLeftRadius: 30,
-    borderBottomRightRadius: 30,
-  },
-  headerTop: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 20,
-  },
-  headerActions: {
-    flexDirection: "row",
-    gap: 10,
-  },
-  iconButton: {
-    width: 40,
-    height: 40,
-    backgroundColor: "rgba(255, 255, 255, 0.15)",
-    borderRadius: 12,
-    justifyContent: "center",
-    alignItems: "center",
-    position: "relative",
-  },
-  notificationBadge: {
-    position: "absolute",
-    top: 6,
-    right: 6,
-    width: 16,
-    height: 16,
-    backgroundColor: "#FF4757",
-    borderRadius: 8,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  notificationText: {
-    fontSize: 9,
-    fontWeight: "700",
-    color: "#FFF",
-  },
-  headerContent: {
-    marginBottom: 10,
-  },
-  greeting: {
-    fontSize: 16,
-    color: "rgba(255, 255, 255, 0.9)",
-    marginBottom: 4,
-  },
-  academyName: {
-    fontSize: 28,
-    fontWeight: "800",
-    color: "#FFF",
-  },
-  trialBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    backgroundColor: "rgba(255, 255, 255, 0.15)",
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
-    alignSelf: "flex-start",
-  },
-  trialText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#FFF",
-  },
   scrollView: {
     flex: 1,
   },
-  statsContainer: {
-    paddingHorizontal: 20,
-    marginTop: 10,
+  sectionPad: { paddingHorizontal: 16, paddingVertical: 12 },
+
+  academiaCardContainer: {
+    paddingHorizontal: 16,
+    paddingVertical: 16,
   },
-  statsRow: {
-    flexDirection: "row",
-    gap: 10,
-    marginBottom: 10,
-  },
-  statCard: {
-    flex: 1,
-    borderRadius: 16,
-  },
-  statBorder: {
-    padding: 2,
-    borderRadius: 16,
-  },
-  statContent: {
-    backgroundColor: "#FFF",
-    borderRadius: 14,
-    padding: 14,
-    alignItems: "center",
-  },
-  statValue: {
-    fontSize: 24,
-    fontWeight: "700",
-    color: "#1F2937",
-    marginTop: 8,
-    marginBottom: 2,
-  },
-  statLabel: {
-    fontSize: 12,
-    fontWeight: "500",
-    color: "#6B7280",
-  },
-  menuContainer: {
-    paddingHorizontal: 20,
-    marginTop: 12,
-  },
-  sectionTitle: {
-    fontSize: 20,
-    fontWeight: "700",
-    color: "#1F2937",
-    marginBottom: 16,
-  },
-  menuCard: {
+  academiaCard: {
+    backgroundColor: "#6D4AFF",
     borderRadius: 20,
-    overflow: "hidden",
-    backgroundColor: "#FFF",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
-    elevation: 4,
+    padding: 20,
+    minHeight: 100,
   },
-  menuGradient: {
-    padding: 2,
+  academiaLeft: {
+    flex: 1,
   },
-  menuContent: {
+  greetingRow: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#FFF",
-    borderRadius: 18,
-    padding: 16,
+    gap: 6,
+    marginBottom: -6,
   },
-  menuIconContainer: {
-    marginRight: 16,
+  academiaGreeting: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: "#FFF",
+    flex: 1,
   },
-  menuIconGradient: {
-    width: 56,
-    height: 56,
-    borderRadius: 16,
+  academiaCategory: {
+    fontSize: 14,
+    color: "#ffffffde",
+    marginTop: 4,
+  },
+  logoutBtn: {
+    marginLeft: "auto",
+    width: 44,
+    height: 44,
+    borderRadius: 10,
     justifyContent: "center",
     alignItems: "center",
   },
-  menuTextContainer: {
-    flex: 1,
+
+  // ASSINATURA CARD
+  assinaturaCard: {
+    borderRadius: 16,
+    paddingVertical: 24,
+    paddingHorizontal: 14,
+    gap: 12,
+    borderWidth: 2,
   },
-  menuTitle: {
-    fontSize: 17,
+  assinaturaPremium: {
+    backgroundColor: "#FFF",
+    borderColor: "#6D4AFF",
+  },
+  assinaturaFree: {
+    backgroundColor: "#FFF",
+    borderColor: "#E5E7EB",
+  },
+  assinaturaHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+  },
+  assinaturaTitulo: {
+    fontSize: 18,
     fontWeight: "700",
-    color: "#1F2937",
-    marginBottom: 4,
+    color: "#6D4AFF",
   },
-  menuSubtitle: {
+  assinaturaSubtitulo: {
     fontSize: 13,
     color: "#6B7280",
+    marginTop: 2,
+  },
+  assinaturaData: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    backgroundColor: "#F3F4F6",
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  assinaturaDataLabel: {
+    fontSize: 13,
+    color: "#6B7280",
+  },
+  assinaturaDataValor: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#1F2937",
+  },
+  assinaturaLimites: {
+    gap: 12,
+  },
+  limiteItem: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  limiteIconRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  limiteLabel: {
+    fontSize: 13,
+    color: "#374151",
+  },
+  limiteValor: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#1F2937",
+  },
+  limiteBar: {
+    height: 6,
+    backgroundColor: "#E5E7EB",
+    borderRadius: 3,
+    overflow: "hidden",
+  },
+  limiteBarFill: {
+    height: "100%",
+    borderRadius: 3,
+  },
+  limiteEsgotadoMsg: {
+    fontSize: 11,
+    color: "#EF4444",
+  },
+
+  // BENEFÍCIOS
+  beneficiosList: {
+    gap: 12,
+  },
+  beneficioItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  beneficioIcone: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  beneficioIconeAtivo: {
+    backgroundColor: "#D1FAE5",
+  },
+  beneficioIconeInativo: {
+    backgroundColor: "#F3F4F6",
+  },
+  beneficioTexto: {
+    fontSize: 13,
+    color: "#374151",
+    flex: 1,
+  },
+  beneficioTextoInativo: {
+    color: "#9CA3AF",
+  },
+
+  quickStatsContainer: {
+    flexDirection: "row",
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  quickStatCard: {
+    flex: 1,
+    backgroundColor: "#FFF",
+    borderRadius: 12,
+    padding: 14,
+    alignItems: "center",
+    gap: 8,
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+  },
+  quickStatCardCenter: { backgroundColor: "#6D4AFF", borderColor: "#6D4AFF" },
+  quickStatValue: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: "#1F2937",
+  },
+  quickStatLabel: {
+    fontSize: 11,
+    color: "#9CA3AF",
+    textAlign: "center",
+  },
+
+  menuSection: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    paddingBottom: 32,
+  },
+  menuTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: "#1F2937",
+    marginBottom: 12,
+  },
+  menuGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 12,
+  },
+  menuCard: {
+    width: "48%",
+    backgroundColor: "#FFF",
+    borderRadius: 12,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+    alignItems: "center",
+    gap: 10,
+  },
+  menuCardTitle: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#6D4AFF",
+    textAlign: "center",
+  },
+
+  btnUpgrade: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: "#6D4AFF",
+    paddingVertical: 14,
+    borderRadius: 12,
+    marginTop: 12,
+  },
+  btnUpgradeText: {
+    color: "#FFF",
+    fontSize: 14,
+    fontWeight: "700",
   },
 });
