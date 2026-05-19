@@ -7,7 +7,7 @@
     "icon": "./assets/icon.png",
     "scheme": "maistennis",
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": true,
+    "newArchEnabled": false,
     "splash": {
       "backgroundColor": "#6D4AFF"
     },
@@ -15,7 +15,6 @@
       "supportsTablet": true,
       "buildNumber": "67",
       "bundleIdentifier": "com.aptusesportes.maistennis",
-      "hermes": false,
       "associatedDomains": [
         "applinks:qnnhdtrmzxwpbokintbv.supabase.co"
       ],
@@ -33,7 +32,6 @@
       },
       "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false,
-      "enableHermes": false,
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.READ_EXTERNAL_STORAGE",
